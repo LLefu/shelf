@@ -12,6 +12,8 @@ interface Props {
   game: Game | null;
   /** Prefilled values when adding (e.g. from a dropped .exe or shortcut). */
   initial?: LaunchTarget;
+  /** The game's executable is missing (moved or deleted). */
+  missing?: boolean;
   onClose: () => void;
   onSaved: () => void;
 }
@@ -19,7 +21,7 @@ interface Props {
 /** Cover choice: keep what's saved, a newly picked file, or cleared. */
 type CoverChoice = { kind: "keep" } | { kind: "new"; path: string } | { kind: "clear" };
 
-export function GameDialog({ game, initial, onClose, onSaved }: Props) {
+export function GameDialog({ game, initial, missing, onClose, onSaved }: Props) {
   const manual = game?.sources.find((s) => s.store === "manual") ?? null;
   const [title, setTitle] = useState(game?.title ?? initial?.title ?? "");
   const [exe, setExe] = useState(manual?.exePath ?? initial?.exePath ?? "");
@@ -140,6 +142,13 @@ export function GameDialog({ game, initial, onClose, onSaved }: Props) {
           </div>
 
           <div className="dialog-fields">
+            {missing && manual && (
+              <p className="notice">
+                Shelf can't find <b>{manual.exePath}</b>. If you moved the game, point Shelf at its new location below.
+                If you uninstalled it, you can remove it with right-click → Remove from library. Its playtime stays
+                until you do.
+              </p>
+            )}
             <label>
               Title
               <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Game title" autoFocus />

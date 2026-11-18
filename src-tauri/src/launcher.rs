@@ -1,12 +1,9 @@
-use crate::db::now;
 use crate::error::Result;
 use crate::AppState;
 use rusqlite::{params, OptionalExtension};
 use std::path::Path;
-use std::process::{Child, Command};
-use std::thread;
-use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, Manager};
+use std::process::Command;
+use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 
 /// Windows error code when an executable requires elevation (UAC).
@@ -111,57 +108,18 @@ fn launch_exe(
     }
     match cmd.spawn() {
         Ok(child) => {
-            track(app.clone(), game_id, source_id, child);
+            // The playtime watcher follows this process (and whatever it starts) from here.
+            app.state::<AppState>().watch_root(game_id, source_id, child.id());
             Ok(())
         }
         Err(e) if e.raw_os_error() == Some(ERROR_ELEVATION_REQUIRED) => {
-            // Let the shell handle the UAC prompt. Arguments and tracking aren't available this way.
+            // Let the shell handle the UAC prompt (arguments are lost this way). The playtime
+            // watcher still picks the game up through its folder.
             app.opener().open_path(exe, None::<&str>)?;
             Ok(())
         }
         Err(e) => Err(format!("Couldn't start {exe}: {e}").into()),
     }
-}
-
-/// Records a play session for the child process and emits `game-started` / `game-stopped`.
-fn track(app: AppHandle, game_id: i64, source_id: i64, mut child: Child) {
-    let state = app.state::<AppState>();
-    let started = now();
-    let session_id = {
-        let conn = state.conn();
-        conn.execute(
-            "INSERT INTO play_session (game_id, source_id, started_at, ended_at) VALUES (?1, ?2, ?3, ?3)",
-            params![game_id, source_id, started],
-        )
-        .ok()
-        .map(|_| conn.last_insert_rowid())
-    };
-    state.running().insert(game_id, started);
-    let _ = app.emit("game-started", game_id);
-
-    thread::spawn(move || {
-        let state = app.state::<AppState>();
-        let save = |end: i64| {
-            if let Some(id) = session_id {
-                let _ = state.conn().execute("UPDATE play_session SET ended_at = ?2 WHERE id = ?1", params![id, end]);
-            }
-        };
-        let mut last_save = Instant::now();
-        loop {
-            match child.try_wait() {
-                Ok(None) => {}
-                _ => break,
-            }
-            if last_save.elapsed() >= Duration::from_secs(30) {
-                save(now());
-                last_save = Instant::now();
-            }
-            thread::sleep(Duration::from_secs(2));
-        }
-        save(now());
-        state.running().remove(&game_id);
-        let _ = app.emit("game-stopped", game_id);
-    });
 }
 
 /// Splits a command line on whitespace, keeping double-quoted parts together.

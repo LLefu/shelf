@@ -983,3 +983,15 @@ select {
 .small-empty {
   min-height: 200px;
 }
+
+.notice {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid rgb(255 201 77 / 0.35);
+  border-radius: var(--radius);
+  background: rgb(255 201 77 / 0.08);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}

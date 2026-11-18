@@ -4,6 +4,7 @@ mod error;
 mod launcher;
 mod library;
 mod models;
+mod playtime;
 mod secrets;
 mod shortcut;
 mod stores;
@@ -34,6 +35,8 @@ pub struct AppState {
     art_rerun: AtomicBool,
     /// True while achievement counts are being refreshed.
     achievements_running: AtomicBool,
+    /// Hands processes Shelf launches to the playtime watcher.
+    watch_tx: Mutex<std::sync::mpsc::Sender<(i64, i64, u32)>>,
 }
 
 impl AppState {
@@ -43,6 +46,11 @@ impl AppState {
 
     pub fn running(&self) -> MutexGuard<'_, HashMap<i64, i64>> {
         self.running.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Tells the playtime watcher about a process Shelf just started for a game.
+    pub fn watch_root(&self, game_id: i64, source_id: i64, pid: u32) {
+        let _ = self.watch_tx.lock().unwrap_or_else(|e| e.into_inner()).send((game_id, source_id, pid));
     }
 }
 
@@ -56,6 +64,7 @@ pub fn run() {
             let covers_dir = data_dir.join("covers");
             std::fs::create_dir_all(&covers_dir)?;
             let conn = db::open(&data_dir.join("shelf.db"))?;
+            let (watch_tx, watch_rx) = std::sync::mpsc::channel();
             app.manage(AppState {
                 db: Mutex::new(conn),
                 covers_dir,
@@ -69,7 +78,9 @@ pub fn run() {
                 art_running: AtomicBool::new(false),
                 art_rerun: AtomicBool::new(false),
                 achievements_running: AtomicBool::new(false),
+                watch_tx: Mutex::new(watch_tx),
             });
+            playtime::spawn_service(app.handle().clone(), watch_rx);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

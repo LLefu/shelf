@@ -23,7 +23,7 @@ const SORTS: { key: SortKey; label: string }[] = [
 
 const LAUNCH_COOLDOWN_MS = 4000;
 
-type DialogState = { game: Game | null; initial?: LaunchTarget } | null;
+type DialogState = { game: Game | null; initial?: LaunchTarget; missing?: boolean } | null;
 type MenuState = { x: number; y: number; items: MenuItem[] } | null;
 
 export default function App() {
@@ -197,6 +197,8 @@ export default function App() {
       lastLaunch.current.set(game.id, now);
       try {
         if (!game.installed && canInstall(game)) await api.installGame(game.id);
+        // A manual game whose files are gone: let the user point Shelf at the new location.
+        else if (!game.installed && game.sources.some((s) => s.store === "manual")) setDialog({ game, missing: true });
         else await api.launchGame(game.id);
       } catch (e) {
         showError(e);
@@ -451,7 +453,7 @@ export default function App() {
 
       {menu && <ContextMenu {...menu} onClose={closeMenu} />}
       {dialog && (
-        <GameDialog game={dialog.game} initial={dialog.initial} onClose={() => setDialog(null)} onSaved={() => refresh().catch(showError)} />
+        <GameDialog game={dialog.game} initial={dialog.initial} missing={dialog.missing} onClose={() => setDialog(null)} onSaved={() => refresh().catch(showError)} />
       )}
       {coverFor && (
         <CoverPicker
