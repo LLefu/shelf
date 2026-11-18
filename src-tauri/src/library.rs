@@ -1,6 +1,7 @@
 use crate::db::{now, sort_title};
 use crate::error::{Error, Result};
 use crate::models::*;
+use crate::stores::Kind;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -51,7 +52,7 @@ pub fn list_games(conn: &Connection, covers_dir: &Path) -> Result<Vec<Game>> {
 
     let mut stmt = conn.prepare(
         "SELECT id, game_id, store, store_game_id, installed, install_path, exe_path, launch_args,
-                store_playtime_minutes, store_last_played, ach_unlocked, ach_total, ownership
+                store_playtime_minutes, store_last_played, ach_unlocked, ach_total, ownership, variant, store_title
          FROM game_source ORDER BY id",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -72,6 +73,8 @@ pub fn list_games(conn: &Connection, covers_dir: &Path) -> Result<Vec<Game>> {
                     _ => None,
                 },
                 ownership: r.get(12)?,
+                variant: r.get(13)?,
+                store_title: r.get(14)?,
             },
         ))
     })?;
@@ -96,10 +99,12 @@ pub fn list_games(conn: &Connection, covers_dir: &Path) -> Result<Vec<Game>> {
     }
 
     for game in &mut games {
-        game.installed = game.sources.iter().any(|s| s.installed);
-        game.achievements = game.sources.iter().find_map(|s| s.achievements);
+        // Hidden test builds only add playtime; install status, achievements and badges come from real copies.
+        game.installed = game.sources.iter().any(|s| s.installed && !s.variant);
+        game.achievements = game.sources.iter().filter(|s| !s.variant).find_map(|s| s.achievements);
         // Borrowed only if every store copy is a family copy (owning it anywhere wins).
-        game.family_shared = !game.sources.is_empty() && game.sources.iter().all(|s| s.ownership.as_deref() == Some("family"));
+        let real: Vec<&Source> = game.sources.iter().filter(|s| !s.variant).collect();
+        game.family_shared = !real.is_empty() && real.iter().all(|s| s.ownership.as_deref() == Some("family"));
         game.playtime_minutes = game.sources.iter().map(|s| s.playtime_minutes).sum();
         game.last_played = game.sources.iter().filter_map(|s| s.last_played).max();
         // Sessions whose source has since been removed still count for the game.
@@ -412,29 +417,53 @@ pub fn apply_store(
     entries: &[crate::stores::StoreEntry],
     covers_dir: &Path,
 ) -> Result<(usize, usize)> {
-    type Row = (i64, bool, Option<String>, Option<String>, Option<String>, i64, Option<String>);
+    // (id, installed, install_path, exe, args, playtime, art_url, game_id, variant)
+    type Row = (i64, bool, Option<String>, Option<String>, Option<String>, i64, Option<String>, i64, bool);
     let tx = conn.transaction()?;
     let existing: HashMap<String, Row> = {
         let mut stmt = tx.prepare(
-            "SELECT store_game_id, id, installed, install_path, exe_path, launch_args, store_playtime_minutes, art_url
+            "SELECT store_game_id, id, installed, install_path, exe_path, launch_args, store_playtime_minutes, art_url,
+                    game_id, variant
              FROM game_source WHERE store = ?1",
         )?;
         stmt.query_map([store], |r| {
-            Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)))
+            Ok((
+                r.get(0)?,
+                (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?),
+            ))
         })?
         .collect::<rusqlite::Result<_>>()?
     };
     let mut index = title_index(&tx)?;
     let (mut added, mut updated) = (0, 0);
     let mut seen = std::collections::HashSet::new();
+    let mut removed_art = Vec::new();
 
-    for e in entries {
+    // Real games first, so test builds can find their main game (even one added in this sync).
+    let mut order: Vec<&crate::stores::StoreEntry> = entries.iter().collect();
+    order.sort_by_key(|e| e.variant_of.is_some());
+    for e in order {
         seen.insert(e.id.as_str());
         let path = e.installed.as_ref().map(|i| i.path.clone());
         let exe = e.installed.as_ref().and_then(|i| i.exe.clone());
         let args = e.installed.as_ref().and_then(|i| i.args.clone());
+        // For a test build: the main game it belongs to (None if that isn't in the library).
+        let main = e.variant_of.as_ref().map(|base| index.get(base).copied().flatten());
         match existing.get(&e.id) {
-            Some((id, was_installed, old_path, old_exe, old_args, old_playtime, old_art)) => {
+            Some((id, was_installed, old_path, old_exe, old_args, old_playtime, old_art, old_game, was_variant)) => {
+                match main {
+                    // Now known to be a test build: fold it into its main game, or drop it.
+                    Some(Some(m)) if !was_variant && m != *old_game => {
+                        move_to_game(&tx, *id, m, true, &mut removed_art)?;
+                        updated += 1;
+                    }
+                    Some(None) if !was_variant => {
+                        remove_source(&tx, *id, &mut removed_art)?;
+                        updated += 1;
+                        continue;
+                    }
+                    _ => {}
+                }
                 let changed = *was_installed != e.installed.is_some()
                     || (e.installed.is_some() && (old_path != &path || old_exe != &exe || old_args != &args))
                     || e.playtime_minutes.is_some_and(|p| p != *old_playtime)
@@ -448,19 +477,36 @@ pub fn apply_store(
                             store_playtime_minutes = COALESCE(?6, store_playtime_minutes),
                             store_last_played = COALESCE(?7, store_last_played),
                             launch_uri = COALESCE(?8, launch_uri),
-                            art_url = COALESCE(?9, art_url)
+                            art_url = COALESCE(?9, art_url),
+                            store_title = ?10
                          WHERE id = ?1",
-                        params![id, e.installed.is_some(), path, exe, args, e.playtime_minutes, e.last_played, e.launch_uri, e.art_url],
+                        params![
+                            id,
+                            e.installed.is_some(),
+                            path,
+                            exe,
+                            args,
+                            e.playtime_minutes,
+                            e.last_played,
+                            e.launch_uri,
+                            e.art_url,
+                            e.title
+                        ],
                     )?;
                     updated += 1;
                 }
             }
             None => {
-                let game_id = game_for_new_source(&tx, &mut index, store, &e.title)?;
+                let (game_id, variant) = match main {
+                    Some(Some(m)) => (m, true),
+                    Some(None) => continue, // test build of a game that isn't in the library
+                    None => (game_for_new_source(&tx, &mut index, store, &e.title)?, false),
+                };
                 tx.execute(
                     "INSERT INTO game_source (game_id, store, store_game_id, installed, install_path, exe_path, launch_args,
-                                              launch_uri, store_playtime_minutes, store_last_played, art_url, ownership)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'owned')",
+                                              launch_uri, store_playtime_minutes, store_last_played, art_url, ownership,
+                                              variant, store_title)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'owned', ?12, ?13)",
                     params![
                         game_id,
                         store,
@@ -472,7 +518,9 @@ pub fn apply_store(
                         e.launch_uri,
                         e.playtime_minutes.unwrap_or(0),
                         e.last_played,
-                        e.art_url
+                        e.art_url,
+                        variant,
+                        e.title
                     ],
                 )?;
                 added += 1;
@@ -481,7 +529,6 @@ pub fn apply_store(
     }
 
     // Copies the store no longer lists (refunded, filtered out, uninstalled offline installs).
-    let mut removed_art = Vec::new();
     for (id, row) in &existing {
         if !seen.contains(id.as_str()) {
             remove_source(&tx, row.0, &mut removed_art)?;
@@ -498,19 +545,21 @@ pub fn apply_store(
 /// Merges Steam data into the library. `installed` is the local scan (authoritative for install state).
 /// `owned` is the Web API result and `family` the games borrowed through Steam Families (with your
 /// playtime); either is `None` if it isn't configured or failed, and then that part is left alone.
-/// Returns (added, updated).
+/// `kind` classifies each app (game / test build of another game / not shown). Returns (added, updated).
 pub fn apply_steam(
     conn: &mut Connection,
     installed: &[crate::stores::steam::InstalledApp],
     owned: Option<&[crate::stores::steam::OwnedGame]>,
     family: Option<&[crate::stores::steam::OwnedGame]>,
-    keep: &dyn Fn(&str, &str) -> bool,
+    kind: &dyn Fn(&str, &str) -> Kind,
     covers_dir: &Path,
 ) -> Result<(usize, usize)> {
     use crate::stores::steam;
 
     struct Existing {
         id: i64,
+        game_id: i64,
+        variant: bool,
         installed: bool,
         install_path: Option<String>,
         playtime: i64,
@@ -529,7 +578,8 @@ pub fn apply_steam(
     let tx = conn.transaction()?;
     let existing: HashMap<String, Existing> = {
         let mut stmt = tx.prepare(
-            "SELECT store_game_id, id, installed, install_path, store_playtime_minutes, store_last_played, ownership
+            "SELECT store_game_id, id, game_id, variant, installed, install_path, store_playtime_minutes,
+                    store_last_played, ownership
              FROM game_source WHERE store = 'steam'",
         )?;
         stmt.query_map([], |r| {
@@ -537,11 +587,13 @@ pub fn apply_steam(
                 r.get(0)?,
                 Existing {
                     id: r.get(1)?,
-                    installed: r.get(2)?,
-                    install_path: r.get(3)?,
-                    playtime: r.get(4)?,
-                    last_played: r.get(5)?,
-                    ownership: r.get(6)?,
+                    game_id: r.get(2)?,
+                    variant: r.get(3)?,
+                    installed: r.get(4)?,
+                    install_path: r.get(5)?,
+                    playtime: r.get(6)?,
+                    last_played: r.get(7)?,
+                    ownership: r.get(8)?,
                 },
             ))
         })?
@@ -575,23 +627,30 @@ pub fn apply_steam(
             ownership: None,
         });
     }
+    let kinds: HashMap<String, Kind> = entries.iter().map(|(id, e)| (id.clone(), kind(id, e.name))).collect();
 
     let (mut added, mut updated) = (0, 0);
     let mut removed_art = Vec::new();
     for (appid, ex) in &existing {
         let entry = entries.get(appid);
-        // Not a game after all (software, playtest, test branch)…
-        let not_a_game = entry.is_some_and(|e| !keep(appid, e.name));
-        // …or a borrowed game that's no longer in the family library (and isn't installed).
+        let k = kinds.get(appid);
+        // A borrowed game that's no longer in the family library (and isn't installed).
         let left_family = family.is_some()
             && ex.ownership.as_deref() == Some("family")
             && entry.is_none_or(|e| e.ownership.is_none() && e.install_path.is_none());
-        if not_a_game || left_family {
+        if matches!(k, Some(Kind::Drop)) || left_family {
             remove_source(&tx, ex.id, &mut removed_art)?;
+            updated += 1;
+        } else if let (Some(Kind::Variant(base)), false) = (k, ex.variant) {
+            // Turned out to be a test build: fold it into its main game, or drop it if there's none.
+            match index.get(base).copied().flatten().filter(|&main| main != ex.game_id) {
+                Some(main) => move_to_game(&tx, ex.id, main, true, &mut removed_art)?,
+                None => remove_source(&tx, ex.id, &mut removed_art)?,
+            }
             updated += 1;
         }
     }
-    entries.retain(|appid, e| keep(appid, e.name));
+    entries.retain(|appid, _| !matches!(kinds.get(appid), Some(Kind::Drop)));
 
     // Games that were uninstalled since the last sync.
     for (appid, ex) in &existing {
@@ -601,7 +660,10 @@ pub fn apply_steam(
         }
     }
 
-    for (appid, e) in &entries {
+    // Real games first, so test builds added in the same sync can find their main game.
+    let mut order: Vec<(&String, &Entry)> = entries.iter().collect();
+    order.sort_by_key(|(id, _)| matches!(kinds.get(*id), Some(Kind::Variant(_))));
+    for (appid, e) in order {
         let is_installed = e.install_path.is_some();
         match existing.get(appid) {
             Some(ex) => {
@@ -615,19 +677,26 @@ pub fn apply_steam(
                         "UPDATE game_source SET installed = ?2, install_path = COALESCE(?3, install_path),
                             store_playtime_minutes = COALESCE(?4, store_playtime_minutes),
                             store_last_played = COALESCE(?5, store_last_played),
-                            ownership = COALESCE(?6, ownership)
+                            ownership = COALESCE(?6, ownership), store_title = ?7
                          WHERE id = ?1",
-                        params![ex.id, is_installed, e.install_path, e.playtime, e.last_played, e.ownership],
+                        params![ex.id, is_installed, e.install_path, e.playtime, e.last_played, e.ownership, e.name],
                     )?;
                     updated += 1;
                 }
             }
             None => {
-                let game_id = game_for_new_source(&tx, &mut index, "steam", e.name)?;
+                let (game_id, variant) = match kinds.get(appid) {
+                    // A test build only joins an existing main game; without one it stays out.
+                    Some(Kind::Variant(base)) => match index.get(base).copied().flatten() {
+                        Some(main) => (main, true),
+                        None => continue,
+                    },
+                    _ => (game_for_new_source(&tx, &mut index, "steam", e.name)?, false),
+                };
                 tx.execute(
                     "INSERT INTO game_source (game_id, store, store_game_id, installed, install_path, launch_uri,
-                                              store_playtime_minutes, store_last_played, ownership)
-                     VALUES (?1, 'steam', ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                                              store_playtime_minutes, store_last_played, ownership, variant, store_title)
+                     VALUES (?1, 'steam', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                     params![
                         game_id,
                         appid,
@@ -636,7 +705,9 @@ pub fn apply_steam(
                         steam::launch_uri(appid),
                         e.playtime.unwrap_or(0),
                         e.last_played,
-                        e.ownership
+                        e.ownership,
+                        variant,
+                        e.name
                     ],
                 )?;
                 added += 1;
@@ -650,11 +721,29 @@ pub fn apply_steam(
     Ok((added, updated))
 }
 
+/// Moves a store copy to another game (e.g. a test build into its main game), deleting the game
+/// it leaves behind if that was its last copy.
+fn move_to_game(tx: &rusqlite::Transaction, source_id: i64, game_id: i64, variant: bool, removed_art: &mut Vec<String>) -> Result<()> {
+    let old: i64 = tx.query_row("SELECT game_id FROM game_source WHERE id = ?1", [source_id], |r| r.get(0))?;
+    tx.execute("UPDATE game_source SET game_id = ?2, variant = ?3 WHERE id = ?1", params![source_id, game_id, variant])?;
+    tx.execute("UPDATE play_session SET game_id = ?2 WHERE source_id = ?1", params![source_id, game_id])?;
+    delete_if_orphan(tx, old, removed_art)
+}
+
 /// Deletes a store copy, and the game itself if that was its last copy (collecting its image files).
 fn remove_source(tx: &rusqlite::Transaction, source_id: i64, removed_art: &mut Vec<String>) -> Result<()> {
     let game_id: i64 = tx.query_row("SELECT game_id FROM game_source WHERE id = ?1", [source_id], |r| r.get(0))?;
     tx.execute("DELETE FROM game_source WHERE id = ?1", [source_id])?;
-    let orphan: bool = tx.query_row("SELECT NOT EXISTS(SELECT 1 FROM game_source WHERE game_id = ?1)", [game_id], |r| r.get(0))?;
+    delete_if_orphan(tx, game_id, removed_art)
+}
+
+/// Deletes a game that has no real copy left (hidden test builds alone don't keep a card alive).
+fn delete_if_orphan(tx: &rusqlite::Transaction, game_id: i64, removed_art: &mut Vec<String>) -> Result<()> {
+    let orphan: bool = tx.query_row(
+        "SELECT NOT EXISTS(SELECT 1 FROM game_source WHERE game_id = ?1 AND variant = 0)",
+        [game_id],
+        |r| r.get(0),
+    )?;
     if orphan {
         let files: (Option<String>, Option<String>) =
             tx.query_row("SELECT cover_file, art_file FROM game WHERE id = ?1", [game_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
@@ -745,7 +834,7 @@ mod tests {
         let owned = |appid, name: &str, mins| OwnedGame { appid, name: name.into(), playtime_minutes: mins, last_played: Some(5000) };
         let inst = |appid, name: &str| InstalledApp { appid, name: name.into(), install_dir: PathBuf::from(format!(r"G:\s\{name}")) };
 
-        let keep_all = |id: &str, name: &str| crate::stores::steam::is_game(id.parse().unwrap_or(0), name, None);
+        let keep_all = |id: &str, name: &str| crate::stores::steam::kind(id.parse().unwrap_or(0), name, None);
 
         // First sync: two owned (one installed), one installed-only (family share), one tool, one playtest.
         let (added, _) = apply_steam(
@@ -760,7 +849,7 @@ mod tests {
         assert_eq!(added, 3);
 
         // Store lookup later says Half-Life is software (pretend): it gets removed on the next sync.
-        let not_hl = |id: &str, name: &str| id != "70" && keep_all(id, name);
+        let not_hl = |id: &str, name: &str| if id == "70" { Kind::Drop } else { keep_all(id, name) };
         let (_, removed) = apply_steam(&mut conn, &[inst(620, "Portal 2"), inst(400, "Portal")], Some(&[owned(620, "Portal 2", 90), owned(70, "Half-Life", 0)]), None, &not_hl, &covers).unwrap();
         assert_eq!(removed, 1);
         assert!(!list_games(&conn, &covers).unwrap().iter().any(|g| g.title == "Half-Life"));
@@ -795,7 +884,7 @@ mod tests {
         use crate::stores::steam::{InstalledApp, OwnedGame};
         let (mut conn, covers, _) = setup();
         let g = |appid, name: &str, mins| OwnedGame { appid, name: name.into(), playtime_minutes: mins, last_played: None };
-        let keep = |id: &str, name: &str| crate::stores::steam::is_game(id.parse().unwrap_or(0), name, None);
+        let keep = |id: &str, name: &str| crate::stores::steam::kind(id.parse().unwrap_or(0), name, None);
         let ownership = |conn: &Connection, appid: &str| -> Option<String> {
             conn.query_row("SELECT ownership FROM game_source WHERE store_game_id = ?1", [appid], |r| r.get(0)).ok().flatten()
         };
@@ -826,7 +915,7 @@ mod tests {
         use crate::stores::steam::OwnedGame;
         use crate::stores::{Install, StoreEntry};
         let (mut conn, covers, _) = setup();
-        let keep = |id: &str, name: &str| crate::stores::steam::is_game(id.parse().unwrap_or(0), name, None);
+        let keep = |id: &str, name: &str| crate::stores::steam::kind(id.parse().unwrap_or(0), name, None);
         apply_steam(&mut conn, &[], Some(&[OwnedGame { appid: 1, name: "Control".into(), playtime_minutes: 60, last_played: None }]), None, &keep, &covers)
             .unwrap();
 
@@ -838,6 +927,7 @@ mod tests {
             last_played: None,
             launch_uri: None,
             art_url: Some("https://art".into()),
+            variant_of: None,
         };
         // "CONTROL™" on Epic joins the Steam card; a different game gets its own.
         let (added, _) = apply_store(&mut conn, "epic", &[entry("ctl", "CONTROL™", false), entry("cel", "Celeste", true)], &covers).unwrap();
@@ -859,6 +949,54 @@ mod tests {
         let games = list_games(&conn, &covers).unwrap();
         assert_eq!(games.len(), 1);
         assert_eq!(games[0].sources.len(), 1);
+        let _ = std::fs::remove_dir_all(covers.parent().unwrap());
+    }
+
+    #[test]
+    fn test_builds_count_toward_main_game() {
+        use crate::stores::steam::{InstalledApp, OwnedGame};
+        use crate::stores::StoreEntry;
+        let (mut conn, covers, _) = setup();
+        let kind = |id: &str, name: &str| crate::stores::steam::kind(id.parse().unwrap_or(0), name, None);
+        let g = |appid, name: &str, mins| OwnedGame { appid, name: name.into(), playtime_minutes: mins, last_played: None };
+        // Steam: the main game, its staging branch (installed!), and an orphan playtest.
+        let installed = [InstalledApp { appid: 2, name: "Rust - Staging Branch".into(), install_dir: PathBuf::from(r"G:\s\RS") }];
+        apply_steam(
+            &mut conn,
+            &installed,
+            Some(&[g(1, "Rust", 600), g(2, "Rust - Staging Branch", 60), g(3, "Nothing Here Playtest", 30)]),
+            None,
+            &kind,
+            &covers,
+        )
+        .unwrap();
+        // Epic: the same game's experimental build.
+        let exp = StoreEntry {
+            id: "rexp".into(),
+            title: "Rust Experimental".into(),
+            installed: None,
+            playtime_minutes: Some(15),
+            last_played: None,
+            launch_uri: None,
+            art_url: None,
+            variant_of: Some("rust".into()),
+        };
+        apply_store(&mut conn, "epic", &[exp], &covers).unwrap();
+
+        let games = list_games(&conn, &covers).unwrap();
+        assert_eq!(games.len(), 1, "test builds never get their own card");
+        let rust = &games[0];
+        assert_eq!(rust.playtime_minutes, 600 + 60 + 15, "their hours count for the main game");
+        assert!(!rust.installed, "an installed test build doesn't make the main game installed");
+        assert_eq!(rust.sources.iter().filter(|s| s.variant).count(), 2);
+        assert_eq!(
+            rust.sources.iter().find(|s| s.store == "epic").and_then(|s| s.store_title.as_deref()),
+            Some("Rust Experimental")
+        );
+
+        // Main game dropped (e.g. reclassified): its test builds go with it.
+        apply_steam(&mut conn, &[], Some(&[g(1, "Rust", 600)]), None, &|_: &str, _: &str| Kind::Drop, &covers).unwrap();
+        assert!(list_games(&conn, &covers).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(covers.parent().unwrap());
     }
 

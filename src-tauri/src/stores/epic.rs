@@ -294,6 +294,7 @@ pub fn entries(
             last_played: None,
             launch_uri: Some(launch_uri(r)),
             art_url: art.clone(),
+            variant_of: None,
         })
         .collect()
 }

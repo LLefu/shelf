@@ -21,7 +21,7 @@ export function Sidebar({ games, collections, view, onView, onCreateCollection, 
   const visible = games;
   const storeCounts = new Map<StoreId, number>();
   for (const g of visible) {
-    for (const s of new Set(g.sources.map((s) => s.store))) storeCounts.set(s, (storeCounts.get(s) ?? 0) + 1);
+    for (const s of new Set(g.sources.filter((s) => !s.variant).map((s) => s.store))) storeCounts.set(s, (storeCounts.get(s) ?? 0) + 1);
   }
   const is = (v: View) =>
     view.kind === v.kind &&

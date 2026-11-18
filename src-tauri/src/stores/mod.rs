@@ -27,4 +27,74 @@ pub struct StoreEntry {
     pub launch_uri: Option<String>,
     /// Portrait art from the store's catalog.
     pub art_url: Option<String>,
+    /// For a test build: the normalized title of the main game it belongs to.
+    pub variant_of: Option<String>,
+}
+
+/// What a store item is, for the library.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Kind {
+    Game,
+    /// A test/experimental build of another game: no card of its own, but its playtime counts
+    /// toward that game. Holds the main game's normalized title.
+    Variant(String),
+    /// Not something to show (software, DLC, demos, servers, soundtracks…).
+    Drop,
+}
+
+/// Words that mark a test build of a game ("Satisfactory Experimental", "Rust - Staging Branch").
+const VARIANT_MARKERS: &[&str] = &["experimental", "playtest", "staging", "unstable", "ptr"];
+/// Words that may follow a marker ("… Public Test Server", "… Staging Branch").
+const VARIANT_TAIL: &[&str] = &["experimental", "playtest", "staging", "unstable", "ptr", "public", "test", "beta", "branch", "build", "server", "client", "version"];
+
+/// Classifies an item by its name alone. Generic rules, nothing game-specific.
+pub fn classify_title(title: &str) -> Kind {
+    let n = steam::normalize_title(title);
+    let words: Vec<&str> = n.split(' ').filter(|w| !w.is_empty()).collect();
+    let has = |w: &str| words.contains(&w);
+    if has("demo") || has("sdk") || has("soundtrack") || n.contains("dedicated server") {
+        return Kind::Drop;
+    }
+    // A test build: a marker word, followed only by more marker/tail words, after a non-empty base.
+    // "test"/"beta" only count at the very end ("Bigscreen Beta"), or as "public test …" / "test server".
+    let starts_variant = |i: usize| {
+        let w = words[i];
+        VARIANT_MARKERS.contains(&w)
+            || (w == "public" && words.get(i + 1) == Some(&"test"))
+            || (w == "test" && (i + 1 == words.len() || words.get(i + 1) == Some(&"server")))
+            || (w == "beta" && i + 1 == words.len())
+    };
+    for i in 1..words.len() {
+        if starts_variant(i) && words[i..].iter().all(|w| VARIANT_TAIL.contains(w)) {
+            return Kind::Variant(words[..i].join(" "));
+        }
+    }
+    Kind::Game
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{classify_title, Kind};
+
+    fn variant(s: &str) -> Kind {
+        Kind::Variant(s.into())
+    }
+
+    #[test]
+    fn classifies_titles() {
+        assert_eq!(classify_title("Satisfactory Experimental"), variant("satisfactory"));
+        assert_eq!(classify_title("Rust - Staging Branch"), variant("rust"));
+        assert_eq!(classify_title("Starbound - Unstable"), variant("starbound"));
+        assert_eq!(classify_title("Fallout 76 Public Test Server"), variant("fallout 76"));
+        assert_eq!(classify_title("Hell Let Loose Vietnam: Playtest"), variant("hell let loose vietnam"));
+        assert_eq!(classify_title("Bigscreen Beta"), variant("bigscreen"));
+        assert_eq!(classify_title("Waltz of the Wizard (Legacy demo)"), Kind::Drop);
+        assert_eq!(classify_title("ARK Dedicated Server"), Kind::Drop);
+        // Real games that merely contain such words stay games.
+        assert_eq!(classify_title("Satisfactory"), Kind::Game);
+        assert_eq!(classify_title("Unstable Unicorns"), Kind::Game);
+        assert_eq!(classify_title("Beta Decay Adventures"), Kind::Game);
+        assert_eq!(classify_title("The Experimental Lab of Doom"), Kind::Game);
+        assert_eq!(classify_title("Test Drive Unlimited"), Kind::Game);
+    }
 }

@@ -265,34 +265,22 @@ pub fn local_portrait(root: &Path, appid: &str) -> Option<PathBuf> {
 /// Steam store app type for a game (`EStoreAppType`). Others: 1 demo, 4 DLC, 6 software, 11 music, 12 beta/playtest, 13 tool…
 pub const APP_TYPE_GAME: i64 = 0;
 
-/// Names that mark test builds, servers and other non-games even when Steam calls them a game.
-pub fn looks_like_non_game(name: &str) -> bool {
-    let n = normalize_title(name);
-    let words: Vec<&str> = n.split(' ').collect();
-    let has = |w: &str| words.contains(&w);
-    has("demo")
-        || has("playtest")
-        || has("staging")
-        || has("experimental")
-        || has("unstable")
-        || has("sdk")
-        || has("soundtrack")
-        || n.contains("test server")
-        || n.contains("dedicated server")
-        || n.contains("public test")
-        || words.last() == Some(&"beta")
-        || words.last() == Some(&"test")
-}
-
-/// Whether an app belongs in the library. `app_type` is `Some(None)` when Steam doesn't list it
-/// (delisted games are kept unless their name gives them away), `None` when we couldn't check.
-pub fn is_game(appid: u32, name: &str, app_type: Option<Option<i64>>) -> bool {
-    if is_tool(appid, name) || looks_like_non_game(name) {
-        return false;
+/// What a Steam app is. `app_type` is `Some(None)` when Steam doesn't list it (delisted games are
+/// kept unless their name gives them away), `None` when we couldn't check.
+pub fn kind(appid: u32, name: &str, app_type: Option<Option<i64>>) -> crate::stores::Kind {
+    use crate::stores::{classify_title, Kind};
+    if is_tool(appid, name) {
+        return Kind::Drop;
     }
-    match app_type {
-        Some(Some(t)) => t == APP_TYPE_GAME,
-        Some(None) | None => true,
+    match classify_title(name) {
+        Kind::Drop => Kind::Drop,
+        // Software with a test-ish name is still software.
+        Kind::Variant(_) if app_type == Some(Some(6)) => Kind::Drop,
+        Kind::Variant(base) => Kind::Variant(base),
+        Kind::Game => match app_type {
+            Some(Some(t)) if t != APP_TYPE_GAME => Kind::Drop,
+            _ => Kind::Game,
+        },
     }
 }
 
@@ -427,19 +415,22 @@ mod tests {
 
     #[test]
     fn game_filter() {
-        assert!(is_game(620, "Portal 2", Some(Some(0))));
-        assert!(!is_game(431960, "Wallpaper Engine", Some(Some(6))));
-        assert!(!is_game(3780860, "Hell Let Loose Vietnam: Playtest", Some(Some(12))));
-        assert!(!is_game(367540, "Starbound - Unstable", Some(None)));
-        assert!(!is_game(700580, "Rust - Staging Branch", Some(None)));
-        assert!(!is_game(1836200, "Fallout 76 Public Test Server", None));
-        assert!(!is_game(436820, "Waltz of the Wizard (Legacy demo)", Some(Some(0))));
-        assert!(!is_game(457550, "Bigscreen Beta", Some(Some(0))));
+        use crate::stores::Kind;
+        let v = |s: &str| Kind::Variant(s.into());
+        assert_eq!(kind(620, "Portal 2", Some(Some(0))), Kind::Game);
+        assert_eq!(kind(431960, "Wallpaper Engine", Some(Some(6))), Kind::Drop);
+        assert_eq!(kind(3780860, "Hell Let Loose Vietnam: Playtest", Some(Some(12))), v("hell let loose vietnam"));
+        assert_eq!(kind(367540, "Starbound - Unstable", Some(None)), v("starbound"));
+        assert_eq!(kind(700580, "Rust - Staging Branch", Some(None)), v("rust"));
+        assert_eq!(kind(1836200, "Fallout 76 Public Test Server", None), v("fallout 76"));
+        assert_eq!(kind(436820, "Waltz of the Wizard (Legacy demo)", Some(Some(0))), Kind::Drop);
+        assert_eq!(kind(2, "Satisfactory Experimental", Some(Some(0))), v("satisfactory"));
+        assert_eq!(kind(3, "Some Tool Beta", Some(Some(6))), Kind::Drop, "software stays software");
+        assert_eq!(kind(4, "Untitled Playtest Thing", Some(Some(12))), Kind::Drop, "beta type without a base name");
         // Delisted games stay; unknown (network error) stays.
-        assert!(is_game(12345, "Some Delisted Classic", Some(None)));
-        assert!(is_game(4000, "Garry's Mod", None));
-        assert!(is_game(1, "Beta Decay Adventures", Some(Some(0))));
-        assert!(!is_game(2, "Satisfactory Experimental", Some(Some(0))));
+        assert_eq!(kind(12345, "Some Delisted Classic", Some(None)), Kind::Game);
+        assert_eq!(kind(4000, "Garry's Mod", None), Kind::Game);
+        assert_eq!(kind(1, "Beta Decay Adventures", Some(Some(0))), Kind::Game);
     }
 
     #[test]

@@ -38,6 +38,10 @@ pub struct Source {
     pub achievements: Option<Achievements>,
     /// Steam: "owned" or "family" (borrowed through Steam Families).
     pub ownership: Option<String>,
+    /// A hidden test build of this game (experimental, playtest…): only its playtime counts.
+    pub variant: bool,
+    /// The store's own name for this copy (e.g. "Satisfactory Experimental").
+    pub store_title: Option<String>,
 }
 
 #[derive(Debug, Serialize)]

@@ -10,6 +10,10 @@ export interface Source {
   launchArgs: string | null;
   playtimeMinutes: number;
   lastPlayed: number | null;
+  /** A hidden test build of this game (experimental, playtest…): only its playtime counts. */
+  variant: boolean;
+  /** The store's own name for this copy, e.g. "Satisfactory Experimental". */
+  storeTitle: string | null;
 }
 
 export interface Game {

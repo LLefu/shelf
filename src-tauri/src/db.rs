@@ -102,6 +102,12 @@ CREATE TABLE catalog_cache (
     checked_at INTEGER NOT NULL,
     PRIMARY KEY (store, item_id)
 );
+"#,
+// 7: test builds (experimental, playtest, staging…) are hidden copies of their main game whose
+// playtime counts toward it; store_title keeps the store's own name for each copy.
+r#"
+ALTER TABLE game_source ADD COLUMN variant INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE game_source ADD COLUMN store_title TEXT;
 "#];
 
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {

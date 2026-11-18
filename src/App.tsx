@@ -170,7 +170,7 @@ export default function App() {
     const list = games.filter((g) => {
       if (installedOnly && !g.installed) return false;
       if (view.kind === "favorites" && !g.favorite) return false;
-      if (view.kind === "store" && !g.sources.some((s) => s.store === view.store)) return false;
+      if (view.kind === "store" && !g.sources.some((s) => s.store === view.store && !s.variant)) return false;
       if (view.kind === "collection" && !g.collectionIds.includes(view.id)) return false;
       return !q || g.title.toLowerCase().includes(q);
     });
@@ -253,7 +253,7 @@ export default function App() {
 
   const openGameMenu = useCallback(
     (game: Game, x: number, y: number) => {
-      const installedSources = game.sources.filter((s) => s.installed);
+      const installedSources = game.sources.filter((s) => s.installed && !s.variant);
       const items: MenuItem[] =
         !game.installed && canInstall(game)
           ? [{ type: "item", label: `Install via ${STORES[installStore(game)!].name}`, onClick: () => launch(game) }]

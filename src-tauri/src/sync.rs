@@ -105,7 +105,7 @@ async fn sync_steam(app: &AppHandle) -> Result<(usize, usize, Option<Error>)> {
     let types = steam_app_types(&state, &appids).await?;
     let keep = |appid: &str, name: &str| {
         let id: u32 = appid.parse().unwrap_or(0);
-        steam::is_game(id, name, types.get(&id).copied())
+        steam::kind(id, name, types.get(&id).copied())
     };
 
     let (added, updated) =
@@ -153,13 +153,13 @@ async fn sync_gog(state: &AppState) -> Result<(usize, usize)> {
         .iter()
         .filter_map(|id| {
             let (title, is_game, art) = cache.get(&id.to_string())?;
-            if !*is_game || title.as_deref().is_some_and(steam::looks_like_non_game) {
+            if !*is_game {
                 return None;
             }
             Some((id.to_string(), title.clone()?, art.clone()))
         })
         .collect();
-    let entries = gog::entries(&owned, installed);
+    let entries = classify_entries(gog::entries(&owned, installed));
     library::apply_store(&mut state.conn(), "gog", &entries, &state.covers_dir)
 }
 
@@ -192,14 +192,14 @@ async fn sync_epic(state: &AppState) -> Result<(usize, usize)> {
         .filter(|r| seen.insert(r.app_name.clone()))
         .filter_map(|r| {
             let (title, is_game, art) = cache.get(&r.catalog_item_id)?;
-            if !*is_game || title.as_deref().is_some_and(steam::looks_like_non_game) {
+            if !*is_game {
                 return None;
             }
             Some((r.clone(), title.clone()?, art.clone()))
         })
         .collect();
     let installed = tauri::async_runtime::spawn_blocking(epic::installed).await.map_err(|e| Error(e.to_string()))?;
-    let entries = epic::entries(&owned, &lib.playtime, installed);
+    let entries = classify_entries(epic::entries(&owned, &lib.playtime, installed));
     library::apply_store(&mut state.conn(), "epic", &entries, &state.covers_dir)
 }
 
@@ -352,7 +352,7 @@ async fn fetch_missing_art(app: &AppHandle) -> Result<()> {
         let mut jobs: Vec<ArtJob> = conn
             .prepare(
                 "SELECT g.id, s.store_game_id, g.title FROM game g JOIN game_source s ON s.game_id = g.id
-                 WHERE s.store = 'steam' AND g.art_file IS NULL
+                 WHERE s.store = 'steam' AND s.variant = 0 AND g.art_file IS NULL
                    AND (g.art_checked_at IS NULL OR g.art_checked_at < ?1)
                  GROUP BY g.id",
             )?
@@ -361,10 +361,10 @@ async fn fetch_missing_art(app: &AppHandle) -> Result<()> {
         let by_title: Vec<ArtJob> = conn
             .prepare(
                 "SELECT g.id, g.title,
-                        (SELECT art_url FROM game_source s WHERE s.game_id = g.id AND s.art_url IS NOT NULL LIMIT 1)
+                        (SELECT art_url FROM game_source s WHERE s.game_id = g.id AND s.variant = 0 AND s.art_url IS NOT NULL LIMIT 1)
                  FROM game g
                  WHERE g.art_file IS NULL AND (g.art_checked_at IS NULL OR g.art_checked_at < ?1)
-                   AND NOT EXISTS (SELECT 1 FROM game_source s WHERE s.game_id = g.id AND s.store = 'steam')",
+                   AND NOT EXISTS (SELECT 1 FROM game_source s WHERE s.game_id = g.id AND s.store = 'steam' AND s.variant = 0)",
             )?
             .query_map([cutoff], |r| Ok(ArtJob::ByTitle { game_id: r.get(0)?, title: r.get(1)?, art_url: r.get(2)? }))?
             .collect::<rusqlite::Result<_>>()?;
@@ -485,4 +485,21 @@ pub fn spawn_sync(app: AppHandle) {
         let _ = app.emit("sync-finished", errors);
         let _ = app.emit("library-updated", ());
     });
+}
+
+/// Applies the shared title rules to a store's entries: drops non-games (demos, servers…) and
+/// marks test builds so their playtime counts toward the main game.
+fn classify_entries(entries: Vec<crate::stores::StoreEntry>) -> Vec<crate::stores::StoreEntry> {
+    use crate::stores::{classify_title, Kind};
+    entries
+        .into_iter()
+        .filter_map(|mut e| match classify_title(&e.title) {
+            Kind::Drop => None,
+            Kind::Variant(base) => {
+                e.variant_of = Some(base);
+                Some(e)
+            }
+            Kind::Game => Some(e),
+        })
+        .collect()
 }

@@ -14,14 +14,23 @@ interface Props {
 }
 
 export const GameTile = memo(function GameTile({ game, running, onLaunch, onContextMenu }: Props) {
-  const stores = [...new Set(game.sources.map((s) => s.store))];
+  // Hidden test builds (experimental, playtest…) only add playtime; they get no store badge.
+  const stores = [...new Set(game.sources.filter((s) => !s.variant).map((s) => s.store))];
   const installable = !game.installed && canInstall(game);
   return (
     <div
       className={`tile${game.installed ? "" : " not-installed"}${running ? " running" : ""}`}
       role="button"
       tabIndex={0}
-      aria-label={running ? `${game.title} is running` : game.installed ? `Play ${game.title}` : installable ? `Install ${game.title} via ${STORES[installStore(game)!].name}` : game.title}
+      aria-label={
+        running
+          ? `${game.title} is running`
+          : game.installed
+            ? `Play ${game.title}`
+            : installable
+              ? `Install ${game.title} via ${STORES[installStore(game)!].name}`
+              : game.title
+      }
       onClick={() => onLaunch(game)}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
@@ -59,12 +68,35 @@ export const GameTile = memo(function GameTile({ game, running, onLaunch, onCont
           </div>
         )}
       </div>
-      <div className="tile-title">
-        {game.title}
-      </div>
-      <div className="tile-meta">
-        {running ? "Playing now" : game.playtimeMinutes > 0 ? formatPlaytime(game.playtimeMinutes) : " "}
-      </div>
+      <div className="tile-title">{game.title}</div>
+      <div className="tile-meta">{running ? "Playing now" : <Playtime game={game} />}</div>
     </div>
   );
 });
+
+/**
+ * Total hours played. When they come from more than one place (several stores, or a test build),
+ * a small icon marks them as combined and hovering shows where each part comes from.
+ */
+function Playtime({ game }: { game: Game }) {
+  if (game.playtimeMinutes <= 0) return <>{" "}</>;
+  const parts = game.sources
+    .filter((s) => s.playtimeMinutes > 0)
+    .sort((a, b) => b.playtimeMinutes - a.playtimeMinutes);
+  if (parts.length < 2) return <>{formatPlaytime(game.playtimeMinutes)}</>;
+  return (
+    <span className="playtime combined">
+      <Icon name="layers" size={12} />
+      {formatPlaytime(game.playtimeMinutes)}
+      <span className="playtime-pop" role="tooltip">
+        {parts.map((s) => (
+          <span key={s.id} className="playtime-row">
+            <StoreIcon store={s.store} size={12} />
+            <span className="playtime-label">{s.variant ? (s.storeTitle ?? STORES[s.store].name) : STORES[s.store].name}</span>
+            <span className="playtime-hours">{formatPlaytime(s.playtimeMinutes)}</span>
+          </span>
+        ))}
+      </span>
+    </span>
+  );
+}

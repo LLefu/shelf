@@ -238,6 +238,7 @@ pub fn entries(owned: &[(String, String, Option<String>)], installed: Vec<(Strin
             last_played: None,
             launch_uri: None,
             art_url: art.clone(),
+            variant_of: None,
         })
         .collect();
     for (id, name, install) in installed {
@@ -251,6 +252,7 @@ pub fn entries(owned: &[(String, String, Option<String>)], installed: Vec<(Strin
                 last_played: None,
                 launch_uri: None,
                 art_url: None,
+                variant_of: None,
             }),
         }
     }

@@ -31,7 +31,7 @@ pub fn launch(app: &AppHandle, game_id: i64, source_id: Option<i64>) -> Result<(
         conn.query_row(
             "SELECT s.id, s.store, s.installed, s.exe_path, s.launch_args, s.launch_uri, s.install_path
              FROM game_source s JOIN game g ON g.id = s.game_id
-             WHERE s.game_id = ?1 AND (?2 IS NULL OR s.id = ?2)
+             WHERE s.game_id = ?1 AND s.variant = 0 AND (?2 IS NULL OR s.id = ?2)
              ORDER BY (s.id = g.default_source_id) DESC, s.installed DESC, s.id
              LIMIT 1",
             params![game_id, source_id],
@@ -81,7 +81,7 @@ pub fn install(app: &AppHandle, game_id: i64) -> Result<()> {
         .conn()
         .query_row(
             "SELECT store, store_game_id, launch_uri FROM game_source
-             WHERE game_id = ?1 AND store IN ('steam', 'epic', 'gog')
+             WHERE game_id = ?1 AND variant = 0 AND store IN ('steam', 'epic', 'gog')
              ORDER BY CASE store WHEN 'steam' THEN 0 WHEN 'gog' THEN 1 ELSE 2 END LIMIT 1",
             [game_id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),

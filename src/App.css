@@ -1125,3 +1125,57 @@ select {
 .signin-row .btn {
   flex-shrink: 0;
 }
+
+/* ---------- combined playtime ---------- */
+
+.playtime.combined {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: help;
+}
+.playtime.combined svg {
+  color: var(--accent-hover);
+}
+/* Breakdown of where the hours come from, shown while hovering the hours. */
+.playtime-pop {
+  position: absolute;
+  left: -8px;
+  bottom: calc(100% + 8px);
+  z-index: 20;
+  display: none;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 190px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: #1c1f28;
+  box-shadow: 0 10px 28px rgb(0 0 0 / 0.55);
+  color: var(--text);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: default;
+}
+.playtime.combined:hover .playtime-pop {
+  display: flex;
+}
+.playtime-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.playtime-row svg {
+  color: var(--text-dim);
+}
+.playtime-label {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 220px;
+}
+.playtime-hours {
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
