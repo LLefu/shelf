@@ -1,87 +1,78 @@
 # Shelf — Specification
 
-A personal game library hub for Windows. One place that shows every game you own
-across Steam, GOG, Epic, Ubisoft Connect, Battle.net, EA and manually added games,
-with proper poster art, and launches them through their own launchers.
+A personal game library hub for Windows. One place that shows every game you own across
+Steam, Epic Games, GOG (and later Ubisoft Connect, Battle.net, EA) plus manually added games,
+with proper poster art, playtime and achievements, and launches them through their own launchers.
 
 ## Principles
 
-- **Local only.** No server, cloud, account or telemetry of our own. The app talks
-  directly to store APIs and art sources; everything else (library database,
-  tokens, image cache, settings) lives on this PC.
-- **Personal first, shareable later.** API keys are entered by the user in Settings,
-  never hardcoded, so the app can be released later without rework.
-- **Launcher, not installer.** Install, update and uninstall are handed off to each
-  store's own client.
+- **Local only.** No server, cloud, account or telemetry of our own. The app talks directly to
+  store APIs and art sources; everything else (library database, tokens, image cache, settings)
+  lives on this PC. Tokens and keys live in Windows Credential Manager (`Shelf:*`).
+- **Sign in, don't configure.** Stores are connected by signing in, never by pasting API keys.
+- **Launcher, not installer.** Install, update and uninstall are handed off to each store's client.
+- **Generic logic.** Nothing is special-cased for individual games.
 
 ## Tech stack
 
 | Layer    | Choice |
 |----------|--------|
-| Shell    | Tauri 2 (Rust) |
+| Shell    | Tauri 2 (Rust), tray icon, single instance |
 | UI       | React + TypeScript, Vite, plain CSS (dark theme) |
-| Storage  | SQLite via `rusqlite` (bundled), in the app data dir |
-| Secrets  | Windows Credential Manager (store tokens / API keys) |
-| Images   | Cached on disk in the app data dir, served via Tauri asset protocol |
+| Storage  | SQLite via `rusqlite` (bundled) in the app data dir, schema migrations in `db.rs` |
+| Secrets  | Windows Credential Manager (long values are split into parts) |
+| Images   | Cached on disk in `covers/`, served via the Tauri asset protocol |
 
 ## Stores
 
-| Store | Owned games | Installed detection | Launch |
-|---|---|---|---|
-| Steam | Web API (user's API key + SteamID64) | `libraryfolders.vdf` + `appmanifest_*.acf` | `steam://rungameid/<appid>` |
-| GOG | Embedded OAuth login (unofficial API) | Registry / GOG Galaxy data | GOG Galaxy or game exe |
-| Epic | Embedded OAuth login (Legendary-style) | Launcher manifests (`*.item`) | `com.epicgames.launcher://apps/...?action=launch` |
-| Ubisoft Connect | Best effort | Registry + launcher config | `uplay://launch/<id>` |
-| Battle.net | Best effort | Registry / `product.db` | `battlenet://` |
-| EA App | Best effort | Registry / install data | EA launch URI |
-| Manual | User adds any `.exe` | File exists | Direct process launch |
+| Store | Sign-in | Owned games | Installed | Launch | Playtime |
+|---|---|---|---|---|---|
+| Steam | In-app: QR code (Steam app) or password + Steam Guard, via Steam's auth API | `GetOwnedGames` + Steam Families library | `libraryfolders.vdf` + `appmanifest_*.acf` | `steam://rungameid/` | Steam |
+| Epic | Epic's login page in a Shelf window | Library service + catalog | Launcher manifests (`*.item`) | `com.epicgames.launcher://` | Epic |
+| GOG | GOG's login page in a Shelf window | `user/data/games` + public catalog | Registry (`GOG.com\Games`) | Runs the exe directly | Shelf's watcher |
+| Manual | — | User adds an `.exe` or shortcut (`.lnk`) | File exists | Runs the exe | Shelf's watcher |
+| Ubisoft / Battle.net / EA | (planned) | | | | |
 
-The unofficial GOG/Epic flows can break when those stores change things; each store
-integration is isolated so one breaking never affects the others.
+Only real games are listed: Steam apps are classified through the store API (software, playtests,
+demos and test branches are dropped), Epic/GOG items through their catalogs (DLC/add-ons dropped).
+Catalog lookups are cached (`steam_app`, `catalog_cache`).
 
-## Data model
+The Epic/GOG sign-ins and the Steam family API are unofficial (the same ones Heroic, Legendary and
+Playnite use) and can change; each store is isolated so one breaking never affects the others.
 
-- **game**: one logical game (title, sort title, favorite, hidden, custom cover, added date).
-- **game_source**: one copy of a game on one store (store, store id, installed,
-  install path / exe / launch URI, store-reported playtime, last played).
-  Several sources can belong to one game, so duplicates across stores **merge into one tile**.
-- **collection** + **collection_game**: user shelves / tags.
-- **play_session**: sessions tracked by Shelf itself (start, end, source).
-- **setting**: key/value settings (grid size, default sort, API keys reference, ...).
+## Library
 
-## Library features (v1)
+- **One card per game.** Copies from different stores merge by (normalized) title; a store never
+  merges two of its own games. Playtime adds up across stores; "Play via …" in the right-click menu.
+- **Steam Families:** borrowed games show a family badge (only when you don't own the game yourself).
+- **Achievements ring** on the poster (Steam, batched via `GetAchievementsProgress`).
+- Dark poster grid, sidebar (All, Favorites, per store, collections), search, All/Installed toggle,
+  sort by recently played / most played, poster size slider, click a card to play/install.
+- Favorites and collections via right-click. Store games can't be removed (they'd return on sync).
+- **Sync** on startup (and "Sync now"): Steam, then Epic and GOG; per-store errors are reported.
 
-- Dark **poster grid** with a sidebar: All, Installed, Favorites, per store, collections.
-- Search, filter (store, installed, favorites, hidden), sort (A–Z, recently played,
-  playtime, recently added).
-- Store badges on each tile; merged games show one badge per store.
-- Choose a default store per merged game, or pick when launching.
-- Favorites, hide games, custom collections, grid-size slider.
-- **Playtime:** Steam/GOG reported playtime, plus sessions Shelf tracks for games it
-  launches while it's open (even minimized).
-- **Sync on startup:** refresh libraries and install status each launch.
-- Manual `.exe` games with their own art.
+## Playtime
+
+- Stores that report playtime (Steam, Epic) are used as-is.
+- Everything else is tracked by a generic **process watcher**: a game's process family is the
+  process Shelf launched, or any process running from the game's folder, plus everything it
+  starts. A root whose child ran 60s+ is treated as a launcher; the session ends when only the
+  idle launcher is left. Broad or shared folders are never used for matching.
+- The watcher also shows "Playing" for Steam/Epic games without recording (no double counting).
+- Closing the window hides Shelf to the tray (setting) so tracking continues.
 
 ## Artwork
 
-1. Store-provided art first (Steam CDN, GOG, Epic).
-2. Fill gaps from **SteamGridDB** (free API key, set in Settings).
-3. Cache everything on disk; user can pick an alternative cover per game.
+Custom cover (user) → store portrait art (Epic/GOG catalog, Steam local cache, Steam CDN, Steam
+store API asset paths) → Steam store match by exact title → SteamGridDB (free key in Settings).
+Right-click → Change cover… browses SteamGridDB or picks a local file.
 
-## Out of scope for v1 (but designed for)
+## Planned
 
-- **Game detail page** (hero banner, description, screenshots, genres, achievements).
-  The data model and routing leave room for this.
-- IGDB metadata, system tray, start with Windows, installer/auto-update.
-
-## Build order
-
-1. ✅ Scaffold, database, poster-grid UI, manual `.exe` games, collections, playtime tracking.
-2. ✅ Steam (owned games, install detection, launch, install via Steam, store art).
-3. ✅ Artwork pipeline (SteamGridDB, cache, cover picker).
-4. Epic + GOG logins.
-5. Ubisoft / Battle.net / EA detection.
-6. Duplicate merging across stores, polish.
+- Ubisoft Connect / Battle.net / EA (installed detection + launch).
+- Game detail page (hero banner, description, screenshots, achievement list).
+- Choosing a default store per merged game; manual merge/split of cards.
+- Installer / auto-update.
 
 ## Development
 
@@ -91,4 +82,6 @@ Prerequisites: Node 20+, Rust (stable), WebView2 (preinstalled on Windows 11).
 npm install
 npm run tauri dev     # run the app
 npm run tauri build   # build an installer
+cd src-tauri && cargo test                            # unit tests
+cd src-tauri && cargo test -- --ignored --nocapture   # live checks against real services / this PC
 ```
