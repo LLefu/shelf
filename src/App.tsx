@@ -408,7 +408,6 @@ export default function App() {
                   game={g}
                   running={running.has(g.id)}
                   onLaunch={launch}
-                  onToggleFavorite={toggleFavorite}
                   onContextMenu={openGameMenu}
                 />
               ))}

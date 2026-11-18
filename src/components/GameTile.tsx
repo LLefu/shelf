@@ -10,11 +10,10 @@ interface Props {
   game: Game;
   running: boolean;
   onLaunch: (game: Game) => void;
-  onToggleFavorite: (game: Game) => void;
   onContextMenu: (game: Game, x: number, y: number) => void;
 }
 
-export const GameTile = memo(function GameTile({ game, running, onLaunch, onToggleFavorite, onContextMenu }: Props) {
+export const GameTile = memo(function GameTile({ game, running, onLaunch, onContextMenu }: Props) {
   const stores = [...new Set(game.sources.map((s) => s.store))];
   const installable = !game.installed && canInstall(game);
   return (
@@ -38,14 +37,6 @@ export const GameTile = memo(function GameTile({ game, running, onLaunch, onTogg
         </div>
 
         {game.achievements && <AchievementRing achievements={game.achievements} />}
-
-        <button
-          className={`fav${game.favorite ? " on" : ""}`}
-          onClick={() => onToggleFavorite(game)}
-          title={game.favorite ? "Remove from favorites" : "Add to favorites"}
-        >
-          <Icon name={game.favorite ? "star-filled" : "star"} size={16} />
-        </button>
 
         {running ? (
           <div className="playing-pill">

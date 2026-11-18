@@ -253,11 +253,24 @@ select {
 
 .select {
   height: 38px;
-  padding: 0 10px;
+  padding: 0 38px 0 14px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: var(--bg-elev);
   outline: none;
+  appearance: none;
+  /* Own chevron, inset from the edge (the native arrow sits right against it). */
+  background: var(--bg-elev)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239097a6' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
+    no-repeat right 14px center;
+  cursor: pointer;
+  transition: border-color 0.12s;
+}
+.select:hover,
+.select:focus {
+  border-color: var(--text-faint);
+}
+.select option {
+  background: var(--bg-elev);
 }
 
 .size-slider {
@@ -459,8 +472,7 @@ select {
   color: #ffc94d;
 }
 
-/* Shared round corner buttons (favorite bottom-left, play bottom-right). */
-.fav,
+/* Round play / install button, bottom-right, fades in on hover. */
 .play {
   position: absolute;
   bottom: 8px;
@@ -472,27 +484,10 @@ select {
   border-radius: 50%;
   color: #fff;
   opacity: 0;
-  transition: opacity 0.15s, background-color 0.15s, color 0.15s;
+  transition: opacity 0.15s, background-color 0.15s;
 }
-.tile:hover .fav,
-.tile:hover .play,
-.fav.on {
+.tile:hover .play {
   opacity: 1;
-}
-
-.fav {
-  left: 8px;
-  width: 32px;
-  height: 32px;
-  background: rgb(10 11 15 / 0.72);
-  backdrop-filter: blur(6px);
-}
-.fav:hover {
-  background: rgb(10 11 15 / 0.9);
-  color: #ffc94d;
-}
-.fav.on {
-  color: #ffc94d;
 }
 
 .play {
