@@ -11,7 +11,7 @@ export function AchievementRing({ achievements }: { achievements: Achievements }
   const progress = total > 0 ? unlocked / total : 0;
   const complete = unlocked >= total;
   return (
-    <div className={`ach-ring${complete ? " complete" : ""}`} title={`${unlocked} of ${total} achievements`}>
+    <div className={`ach-ring${complete ? " complete" : ""}`} aria-label={`${unlocked} of ${total} achievements`}>
       <svg width={SIZE} height={SIZE} viewBox={`0 0 ${SIZE} ${SIZE}`} aria-hidden>
         <circle className="ach-track" cx={SIZE / 2} cy={SIZE / 2} r={R} strokeWidth={STROKE} fill="none" />
         <circle

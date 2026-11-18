@@ -20,7 +20,7 @@ export const GameTile = memo(function GameTile({ game, running, onLaunch, onCont
       className={`tile${game.installed ? "" : " not-installed"}${running ? " running" : ""}`}
       role="button"
       tabIndex={0}
-      title={running ? `${game.title} is running` : game.installed ? `Play ${game.title}` : installable ? `Install ${game.title} via Steam` : game.title}
+      aria-label={running ? `${game.title} is running` : game.installed ? `Play ${game.title}` : installable ? `Install ${game.title} via Steam` : game.title}
       onClick={() => onLaunch(game)}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
@@ -53,7 +53,7 @@ export const GameTile = memo(function GameTile({ game, running, onLaunch, onCont
           </div>
         )}
       </div>
-      <div className="tile-title" title={game.title}>
+      <div className="tile-title">
         {game.title}
       </div>
       <div className="tile-meta">
