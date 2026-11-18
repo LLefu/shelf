@@ -3,7 +3,6 @@ import { canInstall, formatPlaytime } from "../stores";
 import type { Game } from "../types";
 import { AchievementRing } from "./AchievementRing";
 import { Cover } from "./Cover";
-import { Icon } from "./Icon";
 import { StoreIcon } from "./StoreIcon";
 
 interface Props {
@@ -19,6 +18,16 @@ export const GameTile = memo(function GameTile({ game, running, onLaunch, onCont
   return (
     <div
       className={`tile${game.installed ? "" : " not-installed"}${running ? " running" : ""}`}
+      role="button"
+      tabIndex={0}
+      title={running ? `${game.title} is running` : game.installed ? `Play ${game.title}` : installable ? `Install ${game.title} via Steam` : game.title}
+      onClick={() => onLaunch(game)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onLaunch(game);
+        }
+      }}
       onContextMenu={(e) => {
         e.preventDefault();
         onContextMenu(game, e.clientX, e.clientY);
@@ -38,19 +47,11 @@ export const GameTile = memo(function GameTile({ game, running, onLaunch, onCont
 
         {game.achievements && <AchievementRing achievements={game.achievements} />}
 
-        {running ? (
+        {running && (
           <div className="playing-pill">
             <span className="dot" /> Playing
           </div>
-        ) : game.installed ? (
-          <button className="play" onClick={() => onLaunch(game)} title={`Play ${game.title}`}>
-            <Icon name="play" size={18} />
-          </button>
-        ) : installable ? (
-          <button className="play install" onClick={() => onLaunch(game)} title="Install via Steam">
-            <Icon name="download" size={18} />
-          </button>
-        ) : null}
+        )}
       </div>
       <div className="tile-title" title={game.title}>
         {game.title}

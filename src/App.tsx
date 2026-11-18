@@ -20,6 +20,8 @@ const SORTS: { key: SortKey; label: string }[] = [
   { key: "playtime", label: "Most played" },
 ];
 
+const LAUNCH_COOLDOWN_MS = 4000;
+
 type DialogState = { game: Game | null; initial?: LaunchTarget } | null;
 type MenuState = { x: number; y: number; items: MenuItem[] } | null;
 
@@ -42,6 +44,9 @@ export default function App() {
   const syncChain = useRef<Promise<void>>(Promise.resolve());
   const pendingSyncs = useRef(0);
   const searchRef = useRef<HTMLInputElement>(null);
+  const lastLaunch = useRef(new Map<number, number>());
+  const runningRef = useRef(running);
+  runningRef.current = running;
 
   const showError = useCallback((e: unknown) => setToast(errorMessage(e)), []);
 
@@ -184,6 +189,10 @@ export default function App() {
   /** Plays the game, or hands installation to its store if it isn't installed. */
   const launch = useCallback(
     async (game: Game) => {
+      // The whole card is clickable, so ignore repeat clicks while a launch is starting or the game runs.
+      const now = Date.now();
+      if (runningRef.current.has(game.id) || now - (lastLaunch.current.get(game.id) ?? 0) < LAUNCH_COOLDOWN_MS) return;
+      lastLaunch.current.set(game.id, now);
       try {
         if (!game.installed && canInstall(game)) await api.installGame(game.id);
         else await api.launchGame(game.id);
