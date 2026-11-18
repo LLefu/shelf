@@ -2,7 +2,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
 import { api, errorMessage } from "../api";
-import { STORES } from "../stores";
+import { StoreIcon } from "./StoreIcon";
 import type { SteamSettings } from "../types";
 
 interface Props {
@@ -67,7 +67,7 @@ export function SettingsPage({ syncing, onSync }: Props) {
     <div className="settings">
       <section className="card">
         <header className="card-head">
-          <span className="store-dot big" style={{ background: STORES.steam.color }} />
+          <span className="card-icon"><StoreIcon store="steam" size={20} /></span>
           <div>
             <h2>Steam</h2>
             <p className="muted">

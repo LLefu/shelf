@@ -226,6 +226,45 @@ fn parse_steam_id64(s: &str) -> Option<String> {
     (s.len() == 17 && s.starts_with("7656") && s.chars().all(|c| c.is_ascii_digit())).then(|| s.to_string())
 }
 
+#[derive(Deserialize)]
+struct StoreSearch {
+    #[serde(default)]
+    items: Vec<StoreItem>,
+}
+
+#[derive(Deserialize)]
+struct StoreItem {
+    id: u32,
+    name: String,
+}
+
+/// Finds a Steam app whose name matches `title` exactly (ignoring case, ™/®, punctuation).
+/// Used to find poster art for games that weren't added through Steam. Strict on purpose: no art beats wrong art.
+pub async fn find_app_by_title(client: &reqwest::Client, title: &str) -> Option<u32> {
+    let wanted = normalize_title(title);
+    if wanted.is_empty() {
+        return None;
+    }
+    let resp = client
+        .get("https://store.steampowered.com/api/storesearch/")
+        .query(&[("term", title), ("l", "english"), ("cc", "US")])
+        .send()
+        .await
+        .ok()?;
+    let found: StoreSearch = resp.json().await.ok()?;
+    found.items.into_iter().find(|i| normalize_title(&i.name) == wanted).map(|i| i.id)
+}
+
+pub fn normalize_title(s: &str) -> String {
+    s.chars()
+        .filter(|c| !matches!(c, '™' | '®' | '©'))
+        .map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 // ---------- art ----------
 
 /// Portrait art Steam has already cached locally (`librarycache/<appid>/[<hash>/]library_600x900.jpg`).
@@ -252,6 +291,56 @@ pub fn local_portrait(root: &Path, appid: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+#[derive(Deserialize)]
+struct StoreItems {
+    #[serde(default)]
+    store_items: Vec<StoreItemAssets>,
+}
+
+#[derive(Deserialize)]
+struct StoreItemAssets {
+    assets: Option<Assets>,
+}
+
+#[derive(Deserialize)]
+struct Assets {
+    asset_url_format: Option<String>,
+    library_capsule: Option<String>,
+    library_capsule_2x: Option<String>,
+}
+
+/// Exact portrait URLs from the store API. Newer games keep art under hashed paths that
+/// [`portrait_urls`] can't guess.
+pub async fn store_portrait_urls(client: &reqwest::Client, appid: &str) -> Vec<String> {
+    let Ok(appid_num) = appid.parse::<u32>() else { return Vec::new() };
+    let input = serde_json::json!({
+        "ids": [{ "appid": appid_num }],
+        "context": { "language": "english", "country_code": "US" },
+        "data_request": { "include_assets": true },
+    });
+    let resp: Option<Envelope<StoreItems>> = async {
+        client
+            .get(format!("{API}/IStoreBrowseService/GetItems/v1/"))
+            .query(&[("input_json", input.to_string())])
+            .send()
+            .await
+            .ok()?
+            .json()
+            .await
+            .ok()
+    }
+    .await;
+    let Some(assets) = resp.and_then(|r| r.response.store_items.into_iter().next()).and_then(|i| i.assets) else {
+        return Vec::new();
+    };
+    let Some(format) = assets.asset_url_format else { return Vec::new() };
+    [assets.library_capsule_2x, assets.library_capsule]
+        .into_iter()
+        .flatten()
+        .map(|file| format!("https://shared.akamai.steamstatic.com/store_item_assets/{}", format.replace("${FILENAME}", &file)))
+        .collect()
 }
 
 /// CDN URLs to try for portrait art, best first.
@@ -288,6 +377,25 @@ mod tests {
         assert!(!is_tool(620, "Portal 2"));
     }
 
+    #[test]
+    fn title_normalization() {
+        assert_eq!(normalize_title("The Sims™ 4"), normalize_title("The sims 4"));
+        assert_eq!(normalize_title("STAR WARS: Zero Company"), "star wars zero company");
+        assert_ne!(normalize_title("Portal"), normalize_title("Portal 2"));
+    }
+
+    /// Hits the real store search. `cargo test -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn search_titles() {
+        tauri::async_runtime::block_on(async {
+            let client = reqwest::Client::new();
+            for t in ["Paralives", "The sims 4", "STAR WARS Zero Company", "Hytale", "Soulframe"] {
+                println!("{t} -> {:?}", find_app_by_title(&client, t).await);
+            }
+        });
+    }
+
     /// Scans this machine's real Steam install. Run with `cargo test -- --ignored --nocapture`.
     #[test]
     #[ignore]
@@ -322,5 +430,25 @@ mod tests {
         for g in games.iter().take(5) {
             println!("  {} {} {} min", g.appid, g.name, g.playtime_minutes);
         }
+    }
+}
+
+#[cfg(test)]
+mod net_tests {
+    /// `cargo test store_portraits -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn store_portraits() {
+        tauri::async_runtime::block_on(async {
+            let client = reqwest::Client::new();
+            for id in ["2075800", "4095380"] {
+                let urls = super::store_portrait_urls(&client, id).await;
+                let status = match urls.first() {
+                    Some(u) => client.get(u).send().await.map(|r| r.status().as_u16()).unwrap_or(0),
+                    None => 0,
+                };
+                println!("{id}: {} urls, first -> HTTP {status}", urls.len());
+            }
+        });
     }
 }

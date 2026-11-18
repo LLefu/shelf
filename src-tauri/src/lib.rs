@@ -30,6 +30,8 @@ pub struct AppState {
     sync_lock: tokio::sync::Mutex<()>,
     /// True while the background art fetch is running.
     art_running: AtomicBool,
+    /// Set when art is requested while a fetch is running; the fetch then runs once more.
+    art_rerun: AtomicBool,
 }
 
 impl AppState {
@@ -63,6 +65,7 @@ pub fn run() {
                     .build()?,
                 sync_lock: tokio::sync::Mutex::new(()),
                 art_running: AtomicBool::new(false),
+                art_rerun: AtomicBool::new(false),
             });
             Ok(())
         })

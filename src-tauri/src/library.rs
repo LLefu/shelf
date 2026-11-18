@@ -171,16 +171,36 @@ pub fn update_manual_source(conn: &Connection, source_id: i64, input: &ManualGam
     Ok(())
 }
 
-pub fn update_game(conn: &Connection, id: i64, patch: &GamePatch) -> Result<()> {
+/// Returns true if the game's art was reset and should be looked up again.
+pub fn update_game(conn: &Connection, covers_dir: &Path, id: i64, patch: &GamePatch) -> Result<bool> {
+    let mut art_reset = false;
     if let Some(title) = &patch.title {
         let title = title.trim();
         if title.is_empty() {
             return Err("Title can't be empty".into());
         }
+        let old: Option<(String, Option<String>, bool)> = conn
+            .query_row(
+                "SELECT title, art_file, EXISTS(SELECT 1 FROM game_source WHERE game_id = ?1 AND store = 'steam')
+                 FROM game WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
         conn.execute(
             "UPDATE game SET title = ?2, sort_title = ?3 WHERE id = ?1",
             params![id, title, sort_title(title)],
         )?;
+        // Non-Steam games get art by title, so a new title means looking it up again.
+        if let Some((old_title, art, false)) = old {
+            if old_title != title {
+                conn.execute("UPDATE game SET art_file = NULL, art_checked_at = NULL WHERE id = ?1", [id])?;
+                if let Some(f) = art {
+                    let _ = std::fs::remove_file(covers_dir.join(f));
+                }
+                art_reset = true;
+            }
+        }
     }
     if let Some(v) = patch.favorite {
         conn.execute("UPDATE game SET favorite = ?2 WHERE id = ?1", params![id, v])?;
@@ -191,7 +211,7 @@ pub fn update_game(conn: &Connection, id: i64, patch: &GamePatch) -> Result<()> 
     if let Some(v) = patch.default_source_id {
         conn.execute("UPDATE game SET default_source_id = ?2 WHERE id = ?1", params![id, v])?;
     }
-    Ok(())
+    Ok(art_reset)
 }
 
 pub fn remove_game(conn: &Connection, covers_dir: &Path, id: i64) -> Result<()> {
@@ -493,7 +513,7 @@ mod tests {
         let c = create_collection(&conn, "Backlog").unwrap();
         assert!(create_collection(&conn, "backlog").is_err(), "names are case-insensitive unique");
         set_game_collection(&conn, id, c.id, true).unwrap();
-        update_game(&conn, id, &GamePatch { title: None, favorite: Some(true), hidden: None, default_source_id: None }).unwrap();
+        update_game(&conn, &covers, id, &GamePatch { title: None, favorite: Some(true), hidden: None, default_source_id: None }).unwrap();
 
         let games = list_games(&conn, &covers).unwrap();
         let g = &games[0];
@@ -536,7 +556,7 @@ mod tests {
 
         // User renames a game; a resync must not overwrite that.
         let p2 = by("Portal 2").id;
-        update_game(&conn, p2, &GamePatch { title: Some("Portal Two".into()), favorite: None, hidden: None, default_source_id: None })
+        update_game(&conn, &covers, p2, &GamePatch { title: Some("Portal Two".into()), favorite: None, hidden: None, default_source_id: None })
             .unwrap();
 
         // Second sync with API down: Portal 2 uninstalled, playtime must be kept.

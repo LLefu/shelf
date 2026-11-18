@@ -67,12 +67,22 @@ pub fn install_game(app: AppHandle, game_id: i64) -> Result<()> {
 }
 
 #[tauri::command]
-pub fn add_manual_game(state: State<AppState>, input: ManualGameInput, cover_path: Option<String>) -> Result<i64> {
-    let mut conn = state.conn();
-    let id = library::add_manual_game(&mut conn, &input)?;
-    if let Some(cover) = cover_path {
-        library::set_cover(&conn, &state.covers_dir, id, Some(&cover))?;
-    }
+pub fn add_manual_game(
+    app: AppHandle,
+    state: State<AppState>,
+    input: ManualGameInput,
+    cover_path: Option<String>,
+) -> Result<i64> {
+    let id = {
+        let mut conn = state.conn();
+        let id = library::add_manual_game(&mut conn, &input)?;
+        if let Some(cover) = cover_path {
+            library::set_cover(&conn, &state.covers_dir, id, Some(&cover))?;
+        }
+        id
+    };
+    // Look up poster art in the background (shows up via `library-updated`).
+    crate::sync::spawn_art_fetch(app);
     Ok(id)
 }
 
@@ -82,8 +92,11 @@ pub fn update_manual_source(state: State<AppState>, source_id: i64, input: Manua
 }
 
 #[tauri::command]
-pub fn update_game(state: State<AppState>, id: i64, patch: GamePatch) -> Result<()> {
-    library::update_game(&state.conn(), id, &patch)
+pub fn update_game(app: AppHandle, state: State<AppState>, id: i64, patch: GamePatch) -> Result<()> {
+    if library::update_game(&state.conn(), &state.covers_dir, id, &patch)? {
+        crate::sync::spawn_art_fetch(app);
+    }
+    Ok(())
 }
 
 #[tauri::command]

@@ -12,6 +12,17 @@ mod imp {
         CredDeleteW, CredFree, CredReadW, CredWriteW, CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
     };
 
+    /// Shelf writes UTF-8, but credentials entered via `cmdkey` or the Credential Manager UI are UTF-16.
+    pub(super) fn decode_blob(bytes: &[u8]) -> String {
+        let looks_utf16 = bytes.len() >= 2 && bytes.len() % 2 == 0 && bytes.iter().skip(1).step_by(2).all(|&b| b == 0);
+        if looks_utf16 {
+            let wide: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            String::from_utf16_lossy(&wide)
+        } else {
+            String::from_utf8_lossy(bytes).into_owned()
+        }
+    }
+
     fn target(name: &str) -> HSTRING {
         HSTRING::from(format!("Shelf:{name}"))
     }
@@ -27,7 +38,7 @@ mod imp {
                 Ok(()) => {
                     let c = &*cred;
                     let bytes = std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize);
-                    let value = String::from_utf8_lossy(bytes).into_owned();
+                    let value = decode_blob(bytes);
                     CredFree(cred as *const _);
                     Ok(Some(value))
                 }
@@ -101,5 +112,12 @@ mod tests {
         assert_eq!(super::get(&name).unwrap().as_deref(), Some("s3cret"));
         super::delete(&name).unwrap();
         assert_eq!(super::get(&name).unwrap(), None);
+    }
+
+    #[test]
+    fn decodes_utf8_and_utf16() {
+        assert_eq!(super::imp::decode_blob(b"abc123"), "abc123");
+        let wide: Vec<u8> = "abc123".encode_utf16().flat_map(|c| c.to_le_bytes()).collect();
+        assert_eq!(super::imp::decode_blob(&wide), "abc123");
     }
 }

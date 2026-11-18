@@ -73,63 +73,88 @@ async fn sync_steam(app: &AppHandle) -> Result<(usize, usize, Option<Error>)> {
 
 // ---------- art ----------
 
+/// Starts the background art fetch. If one is already running, it runs once more when done,
+/// so games added in the meantime (e.g. a new shortcut) still get art.
 pub fn spawn_art_fetch(app: AppHandle) {
     let state = app.state::<AppState>();
     if state.art_running.swap(true, Ordering::SeqCst) {
+        state.art_rerun.store(true, Ordering::SeqCst);
         return;
     }
     tauri::async_runtime::spawn(async move {
-        if let Err(e) = fetch_missing_art(&app).await {
-            eprintln!("art fetch failed: {e}");
+        loop {
+            if let Err(e) = fetch_missing_art(&app).await {
+                eprintln!("art fetch failed: {e}");
+            }
+            let _ = app.emit("library-updated", ());
+            let state = app.state::<AppState>();
+            if !state.art_rerun.swap(false, Ordering::SeqCst) {
+                state.art_running.store(false, Ordering::SeqCst);
+                break;
+            }
         }
-        app.state::<AppState>().art_running.store(false, Ordering::SeqCst);
-        let _ = app.emit("library-updated", ());
     });
+}
+
+/// What to look up art for: a Steam game by app id, or any other game by title.
+enum ArtJob {
+    Steam { game_id: i64, appid: String },
+    ByTitle { game_id: i64, title: String },
 }
 
 async fn fetch_missing_art(app: &AppHandle) -> Result<()> {
     let state = app.state::<AppState>();
-    let todo: Vec<(i64, String)> = {
+    let jobs: Vec<ArtJob> = {
         let conn = state.conn();
-        let mut stmt = conn.prepare(
-            "SELECT g.id, s.store_game_id FROM game g JOIN game_source s ON s.game_id = g.id
-             WHERE s.store = 'steam' AND g.art_file IS NULL
-               AND (g.art_checked_at IS NULL OR g.art_checked_at < ?1)
-             GROUP BY g.id",
-        )?;
-        stmt.query_map([now() - ART_RETRY_SECS], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<rusqlite::Result<_>>()?
+        let cutoff = now() - ART_RETRY_SECS;
+        let mut jobs: Vec<ArtJob> = conn
+            .prepare(
+                "SELECT g.id, s.store_game_id FROM game g JOIN game_source s ON s.game_id = g.id
+                 WHERE s.store = 'steam' AND g.art_file IS NULL
+                   AND (g.art_checked_at IS NULL OR g.art_checked_at < ?1)
+                 GROUP BY g.id",
+            )?
+            .query_map([cutoff], |r| Ok(ArtJob::Steam { game_id: r.get(0)?, appid: r.get(1)? }))?
+            .collect::<rusqlite::Result<_>>()?;
+        let by_title: Vec<ArtJob> = conn
+            .prepare(
+                "SELECT g.id, g.title FROM game g
+                 WHERE g.art_file IS NULL AND (g.art_checked_at IS NULL OR g.art_checked_at < ?1)
+                   AND NOT EXISTS (SELECT 1 FROM game_source s WHERE s.game_id = g.id AND s.store = 'steam')",
+            )?
+            .query_map([cutoff], |r| Ok(ArtJob::ByTitle { game_id: r.get(0)?, title: r.get(1)? }))?
+            .collect::<rusqlite::Result<_>>()?;
+        jobs.extend(by_title);
+        jobs
     };
-    if todo.is_empty() {
+    if jobs.is_empty() {
         return Ok(());
     }
+
     let covers = state.covers_dir.clone();
-
-    // 1. Art Steam already has on disk: instant.
-    let mut remaining = Vec::new();
-    if let Some(root) = steam::steam_root() {
-        for (game_id, appid) in todo {
-            let file = format!("steam-{appid}.jpg");
-            match steam::local_portrait(&root, &appid) {
-                Some(src) if std::fs::copy(&src, covers.join(&file)).is_ok() => save_art(app, game_id, Some(&file)),
-                _ => remaining.push((game_id, appid)),
-            }
-        }
-        let _ = app.emit("library-updated", ());
-    } else {
-        remaining = todo;
-    }
-
-    // 2. Download the rest from Steam's CDN, a few at a time.
     let client = state.http.clone();
+    let root = steam::steam_root();
     let mut done = 0;
-    let mut results = futures_util::stream::iter(remaining)
-        .map(|(game_id, appid)| {
-            let client = client.clone();
-            let covers = covers.clone();
+    let mut results = futures_util::stream::iter(jobs)
+        .map(|job| {
+            let (client, covers, root) = (client.clone(), covers.clone(), root.clone());
             async move {
-                let file = format!("steam-{appid}.jpg");
-                let ok = download_first(&client, &steam::portrait_urls(&appid), &covers.join(&file)).await;
+                let (game_id, appid, file) = match job {
+                    ArtJob::Steam { game_id, appid } => (game_id, Some(appid.clone()), format!("steam-{appid}.jpg")),
+                    ArtJob::ByTitle { game_id, title } => {
+                        let appid = steam::find_app_by_title(&client, &title).await.map(|id| id.to_string());
+                        (game_id, appid.clone(), format!("game-{game_id}-{}.jpg", appid.unwrap_or_default()))
+                    }
+                };
+                let Some(appid) = appid else { return (game_id, None) };
+                let dest = covers.join(&file);
+                // Art Steam already has on disk first, then its CDN.
+                let local = root.as_deref().and_then(|r| steam::local_portrait(r, &appid));
+                let ok = match local {
+                    Some(src) => std::fs::copy(&src, &dest).is_ok(),
+                    None => false,
+                } || download_first(&client, &steam::portrait_urls(&appid), &dest).await
+                    || download_first(&client, &steam::store_portrait_urls(&client, &appid).await, &dest).await;
                 (game_id, ok.then_some(file))
             }
         })

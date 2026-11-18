@@ -12,7 +12,7 @@ import { SettingsPage } from "./components/SettingsPage";
 import { Sidebar } from "./components/Sidebar";
 import { ADDABLE_RE, targetFromFile, type LaunchTarget } from "./launchTarget";
 import { STORES, canInstall } from "./stores";
-import type { Collection, Game, SortKey, View } from "./types";
+import type { Collection, Game, SortKey, SteamSettings, View } from "./types";
 import "./App.css";
 
 const SORTS: { key: SortKey; label: string }[] = [
@@ -39,7 +39,9 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<Collection | null>(null);
   const [syncing, setSyncing] = useState(false);
-  const syncingRef = useRef(false);
+  const [steam, setSteam] = useState<SteamSettings | null>(null);
+  const syncChain = useRef<Promise<void>>(Promise.resolve());
+  const pendingSyncs = useRef(0);
   const searchRef = useRef<HTMLInputElement>(null);
 
   const showError = useCallback((e: unknown) => setToast(errorMessage(e)), []);
@@ -50,21 +52,27 @@ export default function App() {
     setCollections(c);
   }, []);
 
-  /** Syncs all stores in the background; the library stays usable meanwhile. */
-  const runSync = useCallback(async () => {
-    if (syncingRef.current) return;
-    syncingRef.current = true;
-    setSyncing(true);
-    try {
-      const report = await api.syncLibrary();
-      await refresh();
-      if (report.errors.length) setToast(report.errors.join("\n"));
-    } catch (e) {
-      showError(e);
-    } finally {
-      syncingRef.current = false;
-      setSyncing(false);
-    }
+  /**
+   * Syncs all stores in the background; the library stays usable meanwhile.
+   * Calls made while a sync runs are queued, so e.g. connecting Steam mid-sync still syncs with the new account.
+   */
+  const runSync = useCallback((): Promise<void> => {
+    const doSync = async () => {
+      pendingSyncs.current++;
+      setSyncing(true);
+      try {
+        const report = await api.syncLibrary();
+        await refresh();
+        setSteam(await api.getSteamSettings());
+        if (report.errors.length) setToast(report.errors.join("\n"));
+      } catch (e) {
+        showError(e);
+      } finally {
+        if (--pendingSyncs.current === 0) setSyncing(false);
+      }
+    };
+    syncChain.current = syncChain.current.then(doSync);
+    return syncChain.current;
   }, [refresh, showError]);
 
   // Startup: show the saved library right away, then sync stores in the background.
@@ -76,6 +84,7 @@ export default function App() {
         if (settings.tileSize) setTileSize(Number(settings.tileSize));
         await refresh();
         setRunning(new Set(await api.runningGames()));
+        setSteam(await api.getSteamSettings());
       } catch (e) {
         showError(e);
       } finally {
@@ -390,6 +399,18 @@ export default function App() {
               <p className="muted">{search ? `No games match "${search}".` : "Nothing here yet."}</p>
             </div>
           ) : (
+            <>
+            {steam && !(steam.hasApiKey && steam.steamId) && games.some((g) => g.sources.some((s) => s.store === "steam")) && (
+              <div className="banner">
+                <p>
+                  Only your <b>installed</b> Steam games are shown. Connect your Steam account to see every game you own,
+                  with playtime.
+                </p>
+                <button className="btn primary small" onClick={() => setView({ kind: "settings" })}>
+                  Connect Steam
+                </button>
+              </div>
+            )}
             <div className="grid" style={{ "--tile": `${tileSize}px` } as React.CSSProperties}>
               {visibleGames.map((g) => (
                 <GameTile
@@ -402,6 +423,7 @@ export default function App() {
                 />
               ))}
             </div>
+            </>
           )}
         </section>
       </main>

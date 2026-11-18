@@ -2,6 +2,7 @@ import { useState } from "react";
 import { STORES, STORE_ORDER } from "../stores";
 import type { Collection, Game, StoreId, View } from "../types";
 import { Icon } from "./Icon";
+import { StoreIcon } from "./StoreIcon";
 
 interface Props {
   games: Game[];
@@ -28,10 +29,10 @@ export function Sidebar({ games, collections, view, onView, onCreateCollection, 
     (v.kind !== "store" || (view.kind === "store" && view.store === v.store)) &&
     (v.kind !== "collection" || (view.kind === "collection" && view.id === v.id));
 
-  const Item = ({ v, label, count, icon, dot }: { v: View; label: string; count: number; icon?: string; dot?: string }) => (
+  const Item = ({ v, label, count, icon, store }: { v: View; label: string; count: number; icon?: string; store?: StoreId }) => (
     <button className={`nav-item${is(v) ? " active" : ""}`} onClick={() => onView(v)}>
       {icon && <Icon name={icon} />}
-      {dot && <span className="store-dot" style={{ background: dot }} />}
+      {store && <StoreIcon store={store} size={15} />}
       <span className="nav-label">{label}</span>
       <span className="nav-count">{count}</span>
     </button>
@@ -59,7 +60,7 @@ export function Sidebar({ games, collections, view, onView, onCreateCollection, 
 
         {storeCounts.size > 0 && <div className="nav-section">Stores</div>}
         {STORE_ORDER.filter((s) => storeCounts.has(s)).map((s) => (
-          <Item key={s} v={{ kind: "store", store: s }} label={STORES[s].name} count={storeCounts.get(s)!} dot={STORES[s].color} />
+          <Item key={s} v={{ kind: "store", store: s }} label={STORES[s].name} count={storeCounts.get(s)!} store={s} />
         ))}
 
         <div className="nav-section with-action">
