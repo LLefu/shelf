@@ -10,11 +10,13 @@ const PATHS: Record<string, string> = {
   search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm9 16-4-4",
   close: "M6 6l12 12M18 6 6 18",
   store: "M4 9h16l-1-4H5Zm1 0v10h14V9M9 19v-5h6v5",
+  family:
+    "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm7.5 0a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM9 13c-4 0-7 2-7 4.5V20h14v-2.5C16 15 13 13 9 13Zm7.6.1A5.6 5.6 0 0 1 18 17.5V20h4v-2.2c0-2.3-2.4-4.3-5.4-4.7Z",
   settings:
     "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7.4-3a7.4 7.4 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7.5 7.5 0 0 0-2-1.2L14.5 3h-4l-.4 2.6a7.5 7.5 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6a7.4 7.4 0 0 0 0 2.4l-2 1.6 2 3.4 2.4-1a7.5 7.5 0 0 0 2 1.2l.4 2.6h4l.4-2.6a7.5 7.5 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2Z",
 };
 
-const FILLED = new Set(["play", "star-filled", "grid"]);
+const FILLED = new Set(["play", "star-filled", "grid", "family"]);
 
 export function Icon({ name, size = 16 }: { name: string; size?: number }) {
   const filled = FILLED.has(name);

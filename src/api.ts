@@ -8,6 +8,8 @@ export const api = {
   saveSteamSettings: (apiKey: string | null, steamId: string) =>
     invoke<SteamSettings>("save_steam_settings", { apiKey, steamId }),
   disconnectSteam: () => invoke<SteamSettings>("disconnect_steam"),
+  steamSignIn: () => invoke<SteamSettings>("steam_sign_in"),
+  steamSignOut: () => invoke<SteamSettings>("steam_sign_out"),
   installGame: (gameId: number) => invoke<void>("install_game", { gameId }),
   getSgdbSettings: () => invoke<boolean>("get_sgdb_settings"),
   saveSgdbKey: (apiKey: string) => invoke<boolean>("save_sgdb_key", { apiKey }),

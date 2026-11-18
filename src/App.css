@@ -995,3 +995,33 @@ select {
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+
+.subsection {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.subsection > div {
+  flex: 1;
+}
+.subsection h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+
+.toggle-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+.toggle-row input {
+  margin-top: 3px;
+  accent-color: var(--accent);
+}
+.toggle-row .hint {
+  display: block;
+  margin-top: 2px;
+}

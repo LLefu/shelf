@@ -9,6 +9,7 @@ mod secrets;
 mod shortcut;
 mod stores;
 mod sync;
+mod tray;
 mod vdf;
 
 use rusqlite::Connection;
@@ -57,6 +58,8 @@ impl AppState {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Must be first: a second launch just brings the running Shelf to the front.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_main(app)))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -81,8 +84,10 @@ pub fn run() {
                 watch_tx: Mutex::new(watch_tx),
             });
             playtime::spawn_service(app.handle().clone(), watch_rx);
+            tray::setup(app.handle())?;
             Ok(())
         })
+        .on_window_event(tray::on_window_event)
         .invoke_handler(tauri::generate_handler![
             commands::list_games,
             commands::sync_library,
@@ -102,6 +107,9 @@ pub fn run() {
             commands::sgdb_search,
             commands::sgdb_grids,
             commands::set_cover_from_url,
+            commands::steam_sign_in,
+            commands::steam_sign_out,
+            commands::quit_app,
             commands::get_steam_settings,
             commands::save_steam_settings,
             commands::disconnect_steam,

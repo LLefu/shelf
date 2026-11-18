@@ -17,6 +17,8 @@ pub struct Game {
     pub last_played: Option<i64>,
     /// Achievement progress (from the Steam copy), if the game has achievements.
     pub achievements: Option<Achievements>,
+    /// Only available through Steam Families (not owned on any store).
+    pub family_shared: bool,
     pub sources: Vec<Source>,
     pub collection_ids: Vec<i64>,
 }
@@ -34,6 +36,8 @@ pub struct Source {
     pub playtime_minutes: i64,
     pub last_played: Option<i64>,
     pub achievements: Option<Achievements>,
+    /// Steam: "owned" or "family" (borrowed through Steam Families).
+    pub ownership: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -77,6 +81,8 @@ pub struct SyncReport {
 pub struct SteamSettings {
     pub has_api_key: bool,
     pub steam_id: Option<String>,
+    /// Signed in to Steam inside Shelf (needed for the family library).
+    pub signed_in: bool,
     /// Whether a local Steam install was found.
     pub steam_installed: bool,
 }

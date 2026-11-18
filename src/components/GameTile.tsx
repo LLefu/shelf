@@ -3,6 +3,7 @@ import { canInstall, formatPlaytime } from "../stores";
 import type { Game } from "../types";
 import { AchievementRing } from "./AchievementRing";
 import { Cover } from "./Cover";
+import { Icon } from "./Icon";
 import { StoreIcon } from "./StoreIcon";
 
 interface Props {
@@ -43,6 +44,11 @@ export const GameTile = memo(function GameTile({ game, running, onLaunch, onCont
               <StoreIcon store={s} size={16} />
             </span>
           ))}
+          {game.familyShared && (
+            <span className="badge" aria-label="Shared through Steam Families">
+              <Icon name="family" size={16} />
+            </span>
+          )}
         </div>
 
         {game.achievements && <AchievementRing achievements={game.achievements} />}

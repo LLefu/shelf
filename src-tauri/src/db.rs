@@ -81,6 +81,10 @@ CREATE TABLE steam_app (
 ALTER TABLE game_source ADD COLUMN ach_unlocked INTEGER;
 ALTER TABLE game_source ADD COLUMN ach_total INTEGER;
 ALTER TABLE game_source ADD COLUMN ach_checked_at INTEGER;
+"#,
+// 4: Steam ownership: 'owned' (your own copy) or 'family' (borrowed through Steam Families).
+r#"
+ALTER TABLE game_source ADD COLUMN ownership TEXT;
 "#];
 
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {

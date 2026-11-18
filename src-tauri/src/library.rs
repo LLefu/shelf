@@ -28,6 +28,7 @@ pub fn list_games(conn: &Connection, covers_dir: &Path) -> Result<Vec<Game>> {
                 playtime_minutes: 0,
                 last_played: None,
                 achievements: None,
+                family_shared: false,
                 sources: Vec::new(),
                 collection_ids: Vec::new(),
             })
@@ -50,7 +51,7 @@ pub fn list_games(conn: &Connection, covers_dir: &Path) -> Result<Vec<Game>> {
 
     let mut stmt = conn.prepare(
         "SELECT id, game_id, store, store_game_id, installed, install_path, exe_path, launch_args,
-                store_playtime_minutes, store_last_played, ach_unlocked, ach_total
+                store_playtime_minutes, store_last_played, ach_unlocked, ach_total, ownership
          FROM game_source ORDER BY id",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -70,6 +71,7 @@ pub fn list_games(conn: &Connection, covers_dir: &Path) -> Result<Vec<Game>> {
                     (Some(unlocked), Some(total)) if total > 0 => Some(Achievements { unlocked, total }),
                     _ => None,
                 },
+                ownership: r.get(12)?,
             },
         ))
     })?;
@@ -96,6 +98,8 @@ pub fn list_games(conn: &Connection, covers_dir: &Path) -> Result<Vec<Game>> {
     for game in &mut games {
         game.installed = game.sources.iter().any(|s| s.installed);
         game.achievements = game.sources.iter().find_map(|s| s.achievements);
+        // Borrowed only if every store copy is a family copy (owning it anywhere wins).
+        game.family_shared = !game.sources.is_empty() && game.sources.iter().all(|s| s.ownership.as_deref() == Some("family"));
         game.playtime_minutes = game.sources.iter().map(|s| s.playtime_minutes).sum();
         game.last_played = game.sources.iter().filter_map(|s| s.last_played).max();
         // Sessions whose source has since been removed still count for the game.
@@ -348,13 +352,15 @@ pub fn delete_setting(conn: &Connection, key: &str) -> Result<()> {
     Ok(())
 }
 
-/// Merges Steam data into the library. `installed` is the local scan (authoritative for install state);
-/// `owned` is the Web API result, or `None` if it isn't configured or failed (then playtime is left alone).
+/// Merges Steam data into the library. `installed` is the local scan (authoritative for install state).
+/// `owned` is the Web API result and `family` the games borrowed through Steam Families (with your
+/// playtime); either is `None` if it isn't configured or failed, and then that part is left alone.
 /// Returns (added, updated).
 pub fn apply_steam(
     conn: &mut Connection,
     installed: &[crate::stores::steam::InstalledApp],
     owned: Option<&[crate::stores::steam::OwnedGame]>,
+    family: Option<&[crate::stores::steam::OwnedGame]>,
     keep: &dyn Fn(&str, &str) -> bool,
     covers_dir: &Path,
 ) -> Result<(usize, usize)> {
@@ -366,66 +372,80 @@ pub fn apply_steam(
         install_path: Option<String>,
         playtime: i64,
         last_played: Option<i64>,
+        ownership: Option<String>,
     }
     struct Entry<'a> {
         name: &'a str,
         install_path: Option<String>,
         playtime: Option<i64>,
         last_played: Option<i64>,
+        /// "owned" / "family"; None when we only know it's installed.
+        ownership: Option<&'static str>,
     }
 
     let tx = conn.transaction()?;
     let existing: HashMap<String, Existing> = {
         let mut stmt = tx.prepare(
-            "SELECT store_game_id, id, installed, install_path, store_playtime_minutes, store_last_played
+            "SELECT store_game_id, id, installed, install_path, store_playtime_minutes, store_last_played, ownership
              FROM game_source WHERE store = 'steam'",
         )?;
         stmt.query_map([], |r| {
             Ok((
                 r.get(0)?,
-                Existing { id: r.get(1)?, installed: r.get(2)?, install_path: r.get(3)?, playtime: r.get(4)?, last_played: r.get(5)? },
+                Existing {
+                    id: r.get(1)?,
+                    installed: r.get(2)?,
+                    install_path: r.get(3)?,
+                    playtime: r.get(4)?,
+                    last_played: r.get(5)?,
+                    ownership: r.get(6)?,
+                },
             ))
         })?
         .collect::<rusqlite::Result<_>>()?
     };
 
-    // Union of owned + installed. Installed-only covers family sharing and API failures.
+    // Union of owned + family + installed. Owned wins over family.
     let mut entries: HashMap<String, Entry> = HashMap::new();
-    for g in owned.unwrap_or_default() {
-        entries.insert(
-            g.appid.to_string(),
-            Entry { name: &g.name, install_path: None, playtime: Some(g.playtime_minutes), last_played: g.last_played },
-        );
+    for (list, ownership) in [(family, "family"), (owned, "owned")] {
+        for g in list.unwrap_or_default() {
+            entries.insert(
+                g.appid.to_string(),
+                Entry {
+                    name: &g.name,
+                    install_path: None,
+                    playtime: Some(g.playtime_minutes),
+                    last_played: g.last_played,
+                    ownership: Some(ownership),
+                },
+            );
+        }
     }
     for a in installed {
         let path = Some(a.install_dir.to_string_lossy().into_owned());
-        entries
-            .entry(a.appid.to_string())
-            .and_modify(|e| e.install_path = path.clone())
-            .or_insert(Entry { name: &a.name, install_path: path, playtime: None, last_played: None });
+        entries.entry(a.appid.to_string()).and_modify(|e| e.install_path = path.clone()).or_insert(Entry {
+            name: &a.name,
+            install_path: path,
+            playtime: None,
+            last_played: None,
+            ownership: None,
+        });
     }
 
     let (mut added, mut updated) = (0, 0);
-
-    // Apps that turned out not to be games (software, playtests, test branches): drop them,
-    // and drop the game too unless it also has a copy on another store.
     let mut removed_art = Vec::new();
     for (appid, ex) in &existing {
-        let Some(e) = entries.get(appid) else { continue };
-        if keep(appid, e.name) {
-            continue;
+        let entry = entries.get(appid);
+        // Not a game after all (software, playtest, test branch)…
+        let not_a_game = entry.is_some_and(|e| !keep(appid, e.name));
+        // …or a borrowed game that's no longer in the family library (and isn't installed).
+        let left_family = family.is_some()
+            && ex.ownership.as_deref() == Some("family")
+            && entry.is_none_or(|e| e.ownership.is_none() && e.install_path.is_none());
+        if not_a_game || left_family {
+            remove_source(&tx, ex.id, &mut removed_art)?;
+            updated += 1;
         }
-        let game_id: i64 = tx.query_row("SELECT game_id FROM game_source WHERE id = ?1", [ex.id], |r| r.get(0))?;
-        tx.execute("DELETE FROM game_source WHERE id = ?1", [ex.id])?;
-        let orphan: bool =
-            tx.query_row("SELECT NOT EXISTS(SELECT 1 FROM game_source WHERE game_id = ?1)", [game_id], |r| r.get(0))?;
-        if orphan {
-            let files: (Option<String>, Option<String>) =
-                tx.query_row("SELECT cover_file, art_file FROM game WHERE id = ?1", [game_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-            removed_art.extend([files.0, files.1].into_iter().flatten());
-            tx.execute("DELETE FROM game WHERE id = ?1", [game_id])?;
-        }
-        updated += 1;
     }
     entries.retain(|appid, e| keep(appid, e.name));
 
@@ -444,14 +464,16 @@ pub fn apply_steam(
                 let changed = ex.installed != is_installed
                     || (is_installed && ex.install_path != e.install_path)
                     || e.playtime.is_some_and(|p| p != ex.playtime)
-                    || (e.last_played.is_some() && e.last_played != ex.last_played);
+                    || (e.last_played.is_some() && e.last_played != ex.last_played)
+                    || (e.ownership.is_some() && e.ownership != ex.ownership.as_deref());
                 if changed {
                     tx.execute(
                         "UPDATE game_source SET installed = ?2, install_path = COALESCE(?3, install_path),
                             store_playtime_minutes = COALESCE(?4, store_playtime_minutes),
-                            store_last_played = COALESCE(?5, store_last_played)
+                            store_last_played = COALESCE(?5, store_last_played),
+                            ownership = COALESCE(?6, ownership)
                          WHERE id = ?1",
-                        params![ex.id, is_installed, e.install_path, e.playtime, e.last_played],
+                        params![ex.id, is_installed, e.install_path, e.playtime, e.last_played, e.ownership],
                     )?;
                     updated += 1;
                 }
@@ -464,8 +486,8 @@ pub fn apply_steam(
                 let game_id = tx.last_insert_rowid();
                 tx.execute(
                     "INSERT INTO game_source (game_id, store, store_game_id, installed, install_path, launch_uri,
-                                              store_playtime_minutes, store_last_played)
-                     VALUES (?1, 'steam', ?2, ?3, ?4, ?5, ?6, ?7)",
+                                              store_playtime_minutes, store_last_played, ownership)
+                     VALUES (?1, 'steam', ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                     params![
                         game_id,
                         appid,
@@ -473,7 +495,8 @@ pub fn apply_steam(
                         e.install_path,
                         steam::launch_uri(appid),
                         e.playtime.unwrap_or(0),
-                        e.last_played
+                        e.last_played,
+                        e.ownership
                     ],
                 )?;
                 added += 1;
@@ -485,6 +508,20 @@ pub fn apply_steam(
         let _ = std::fs::remove_file(covers_dir.join(f));
     }
     Ok((added, updated))
+}
+
+/// Deletes a store copy, and the game itself if that was its last copy (collecting its image files).
+fn remove_source(tx: &rusqlite::Transaction, source_id: i64, removed_art: &mut Vec<String>) -> Result<()> {
+    let game_id: i64 = tx.query_row("SELECT game_id FROM game_source WHERE id = ?1", [source_id], |r| r.get(0))?;
+    tx.execute("DELETE FROM game_source WHERE id = ?1", [source_id])?;
+    let orphan: bool = tx.query_row("SELECT NOT EXISTS(SELECT 1 FROM game_source WHERE game_id = ?1)", [game_id], |r| r.get(0))?;
+    if orphan {
+        let files: (Option<String>, Option<String>) =
+            tx.query_row("SELECT cover_file, art_file FROM game WHERE id = ?1", [game_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        removed_art.extend([files.0, files.1].into_iter().flatten());
+        tx.execute("DELETE FROM game WHERE id = ?1", [game_id])?;
+    }
+    Ok(())
 }
 
 /// Stable identity for a manual game: its normalized, lowercased executable path.
@@ -575,6 +612,7 @@ mod tests {
             &mut conn,
             &[inst(620, "Portal 2"), inst(400, "Portal"), inst(228980, "Steamworks Common Redistributables")],
             Some(&[owned(620, "Portal 2", 90), owned(70, "Half-Life", 0), owned(999, "Some Game Playtest", 5)]),
+            None,
             &keep_all,
             &covers,
         )
@@ -583,11 +621,11 @@ mod tests {
 
         // Store lookup later says Half-Life is software (pretend): it gets removed on the next sync.
         let not_hl = |id: &str, name: &str| id != "70" && keep_all(id, name);
-        let (_, removed) = apply_steam(&mut conn, &[inst(620, "Portal 2"), inst(400, "Portal")], Some(&[owned(620, "Portal 2", 90), owned(70, "Half-Life", 0)]), &not_hl, &covers).unwrap();
+        let (_, removed) = apply_steam(&mut conn, &[inst(620, "Portal 2"), inst(400, "Portal")], Some(&[owned(620, "Portal 2", 90), owned(70, "Half-Life", 0)]), None, &not_hl, &covers).unwrap();
         assert_eq!(removed, 1);
         assert!(!list_games(&conn, &covers).unwrap().iter().any(|g| g.title == "Half-Life"));
         let (added, _) =
-            apply_steam(&mut conn, &[inst(620, "Portal 2"), inst(400, "Portal")], Some(&[owned(620, "Portal 2", 90), owned(70, "Half-Life", 0)]), &keep_all, &covers).unwrap();
+            apply_steam(&mut conn, &[inst(620, "Portal 2"), inst(400, "Portal")], Some(&[owned(620, "Portal 2", 90), owned(70, "Half-Life", 0)]), None, &keep_all, &covers).unwrap();
         assert_eq!(added, 1);
         let games = list_games(&conn, &covers).unwrap();
         let by = |t: &str| games.iter().find(|g| g.title == t).unwrap();
@@ -600,7 +638,7 @@ mod tests {
             .unwrap();
 
         // Second sync with API down: Portal 2 uninstalled, playtime must be kept.
-        let (added, updated) = apply_steam(&mut conn, &[inst(400, "Portal")], None, &keep_all, &covers).unwrap();
+        let (added, updated) = apply_steam(&mut conn, &[inst(400, "Portal")], None, None, &keep_all, &covers).unwrap();
         assert_eq!((added, updated), (0, 1));
         let g = list_games(&conn, &covers).unwrap().into_iter().find(|g| g.id == p2).unwrap();
         assert_eq!(g.title, "Portal Two");
@@ -608,7 +646,38 @@ mod tests {
         assert_eq!(g.playtime_minutes, 90);
 
         // Nothing changed -> nothing updated.
-        assert_eq!(apply_steam(&mut conn, &[inst(400, "Portal")], None, &keep_all, &covers).unwrap(), (0, 0));
+        assert_eq!(apply_steam(&mut conn, &[inst(400, "Portal")], None, None, &keep_all, &covers).unwrap(), (0, 0));
+        let _ = std::fs::remove_dir_all(covers.parent().unwrap());
+    }
+
+    #[test]
+    fn steam_family_library() {
+        use crate::stores::steam::{InstalledApp, OwnedGame};
+        let (mut conn, covers, _) = setup();
+        let g = |appid, name: &str, mins| OwnedGame { appid, name: name.into(), playtime_minutes: mins, last_played: None };
+        let keep = |id: &str, name: &str| crate::stores::steam::is_game(id.parse().unwrap_or(0), name, None);
+        let ownership = |conn: &Connection, appid: &str| -> Option<String> {
+            conn.query_row("SELECT ownership FROM game_source WHERE store_game_id = ?1", [appid], |r| r.get(0)).ok().flatten()
+        };
+
+        // Borrowed game (installed) + one I also own myself.
+        let installed = [InstalledApp { appid: 50, name: "Borrowed".into(), install_dir: PathBuf::from(r"G:\s\B") }];
+        apply_steam(&mut conn, &installed, Some(&[g(60, "Mine", 10)]), Some(&[g(50, "Borrowed", 30), g(60, "Mine", 0)]), &keep, &covers)
+            .unwrap();
+        assert_eq!(ownership(&conn, "50").as_deref(), Some("family"));
+        assert_eq!(ownership(&conn, "60").as_deref(), Some("owned"), "owning it myself wins");
+        let games = list_games(&conn, &covers).unwrap();
+        assert_eq!(games.iter().find(|x| x.title == "Borrowed").unwrap().playtime_minutes, 30);
+
+        // Family call failed this time: borrowed game stays untouched.
+        apply_steam(&mut conn, &installed, Some(&[g(60, "Mine", 10)]), None, &keep, &covers).unwrap();
+        assert_eq!(ownership(&conn, "50").as_deref(), Some("family"));
+
+        // Still installed but no longer shared: kept (installed). Uninstalled too: removed.
+        apply_steam(&mut conn, &installed, Some(&[g(60, "Mine", 10)]), Some(&[]), &keep, &covers).unwrap();
+        assert!(ownership(&conn, "50").is_some());
+        apply_steam(&mut conn, &[], Some(&[g(60, "Mine", 10)]), Some(&[]), &keep, &covers).unwrap();
+        assert!(!list_games(&conn, &covers).unwrap().iter().any(|x| x.title == "Borrowed"));
         let _ = std::fs::remove_dir_all(covers.parent().unwrap());
     }
 

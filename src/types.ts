@@ -27,6 +27,8 @@ export interface Game {
   sources: Source[];
   collectionIds: number[];
   achievements: Achievements | null;
+  /** Only available through Steam Families (you don't own it yourself). */
+  familyShared: boolean;
 }
 
 export interface Collection {
@@ -67,6 +69,7 @@ export interface SteamSettings {
   hasApiKey: boolean;
   steamId: string | null;
   steamInstalled: boolean;
+  signedIn: boolean;
 }
 
 export interface Achievements {

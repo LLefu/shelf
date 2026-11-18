@@ -17,6 +17,8 @@ export function SettingsPage({ syncing, onSync }: Props) {
   const [steamId, setSteamId] = useState("");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
+  const [closeToTray, setCloseToTray] = useState(true);
 
   useEffect(() => {
     api
@@ -26,6 +28,10 @@ export function SettingsPage({ syncing, onSync }: Props) {
         setSteamId(s.steamId ?? "");
       })
       .catch((e) => setStatus({ ok: false, text: errorMessage(e) }));
+    api
+      .getSettings()
+      .then((s) => setCloseToTray(s.closeToTray !== "false"))
+      .catch(() => {});
   }, []);
 
   const save = async () => {
@@ -60,6 +66,35 @@ export function SettingsPage({ syncing, onSync }: Props) {
     } catch (e) {
       setStatus({ ok: false, text: errorMessage(e) });
     }
+  };
+
+  const signIn = async () => {
+    setSigningIn(true);
+    setStatus(null);
+    try {
+      setSteam(await api.steamSignIn());
+      setStatus({ ok: true, text: "Signed in. Syncing your family library…" });
+      await onSync();
+      setStatus({ ok: true, text: "Signed in and synced." });
+    } catch (e) {
+      setStatus({ ok: false, text: errorMessage(e) });
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const signOut = async () => {
+    try {
+      setSteam(await api.steamSignOut());
+      setStatus({ ok: true, text: "Signed out of Steam. Borrowed games stay until the next sync after signing in again." });
+    } catch (e) {
+      setStatus({ ok: false, text: errorMessage(e) });
+    }
+  };
+
+  const toggleCloseToTray = (on: boolean) => {
+    setCloseToTray(on);
+    api.setSetting("closeToTray", String(on)).catch((e) => setStatus({ ok: false, text: errorMessage(e) }));
   };
 
   const connected = !!(steam?.hasApiKey && steam.steamId);
@@ -136,6 +171,26 @@ export function SettingsPage({ syncing, onSync }: Props) {
             </button>
           </div>
         </form>
+
+        <div className="subsection">
+          <div>
+            <h3>Family library</h3>
+            <p className="muted small">
+              {steam?.signedIn
+                ? "Signed in. Games shared with you through Steam Families show up with a family icon."
+                : "Sign in to Steam to also see games shared with you through Steam Families. You sign in on Steam's own page; Shelf never sees your password."}
+            </p>
+          </div>
+          {steam?.signedIn ? (
+            <button className="btn ghost" onClick={signOut} disabled={busy}>
+              Sign out
+            </button>
+          ) : (
+            <button className="btn" onClick={signIn} disabled={busy || !connected}>
+              {signingIn ? "Waiting for sign-in…" : "Sign in to Steam"}
+            </button>
+          )}
+        </div>
       </section>
 
       <SgdbCard />
@@ -147,6 +202,15 @@ export function SettingsPage({ syncing, onSync }: Props) {
             <p className="muted">Shelf syncs every store each time it starts.</p>
           </div>
         </header>
+        <label className="toggle-row">
+          <input type="checkbox" checked={closeToTray} onChange={(e) => toggleCloseToTray(e.target.checked)} />
+          <span>
+            Keep Shelf running in the tray when the window is closed
+            <span className="hint">
+              Needed to keep tracking playtime while Shelf's window is closed. Quit from the tray icon's menu.
+            </span>
+          </span>
+        </label>
         <div className="row">
           <button className="btn" onClick={() => onSync()} disabled={syncing}>
             {syncing ? "Syncing…" : "Sync now"}

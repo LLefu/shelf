@@ -25,6 +25,7 @@ fn steam_settings(state: &AppState) -> Result<SteamSettings> {
         has_api_key: secrets::get(secrets::STEAM_API_KEY)?.is_some(),
         steam_id: library::get_setting(&state.conn(), crate::sync::STEAM_ID_SETTING)?,
         steam_installed: steam::steam_root().is_some(),
+        signed_in: secrets::get(secrets::STEAM_WEB_TOKEN)?.is_some(),
     })
 }
 
@@ -249,4 +250,22 @@ pub fn get_settings(state: State<AppState>) -> Result<HashMap<String, String>> {
 #[tauri::command]
 pub fn set_setting(state: State<AppState>, key: String, value: String) -> Result<()> {
     library::set_setting(&state.conn(), &key, &value)
+}
+
+/// Opens Steam's login page in a Shelf window; resolves once signed in.
+#[tauri::command]
+pub async fn steam_sign_in(app: AppHandle) -> Result<SteamSettings> {
+    crate::stores::steam_web::sign_in(&app).await?;
+    steam_settings(&app.state::<AppState>())
+}
+
+#[tauri::command]
+pub async fn steam_sign_out(app: AppHandle) -> Result<SteamSettings> {
+    crate::stores::steam_web::sign_out(&app).await?;
+    steam_settings(&app.state::<AppState>())
+}
+
+#[tauri::command]
+pub fn quit_app(app: AppHandle) {
+    app.exit(0);
 }
