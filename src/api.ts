@@ -1,0 +1,33 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { Collection, Game, GamePatch, ManualGameInput } from "./types";
+
+export const api = {
+  listGames: () => invoke<Game[]>("list_games"),
+  syncLibrary: () => invoke<{ checked: number; changed: number }>("sync_library"),
+  addManualGame: (input: ManualGameInput, coverPath: string | null) =>
+    invoke<number>("add_manual_game", { input, coverPath }),
+  updateManualSource: (sourceId: number, input: ManualGameInput) =>
+    invoke<void>("update_manual_source", { sourceId, input }),
+  updateGame: (id: number, patch: GamePatch) => invoke<void>("update_game", { id, patch }),
+  removeGame: (id: number) => invoke<void>("remove_game", { id }),
+  setCover: (id: number, imagePath: string | null) => invoke<void>("set_cover", { id, imagePath }),
+  allowImagePreview: (path: string) => invoke<void>("allow_image_preview", { path }),
+  resolveShortcut: (path: string) =>
+    invoke<{ name: string; target: string; arguments: string | null; workingDir: string | null }>("resolve_shortcut", { path }),
+  launchGame:(gameId: number, sourceId?: number) =>
+    invoke<void>("launch_game", { gameId, sourceId: sourceId ?? null }),
+  runningGames: () => invoke<number[]>("running_games"),
+  listCollections: () => invoke<Collection[]>("list_collections"),
+  createCollection: (name: string) => invoke<Collection>("create_collection", { name }),
+  renameCollection: (id: number, name: string) => invoke<void>("rename_collection", { id, name }),
+  deleteCollection: (id: number) => invoke<void>("delete_collection", { id }),
+  setGameCollection: (gameId: number, collectionId: number, member: boolean) =>
+    invoke<void>("set_game_collection", { gameId, collectionId, member }),
+  getSettings: () => invoke<Record<string, string>>("get_settings"),
+  setSetting: (key: string, value: string) => invoke<void>("set_setting", { key, value }),
+};
+
+/** Commands reject with the backend's error message as a plain string. */
+export function errorMessage(e: unknown): string {
+  return typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
+}

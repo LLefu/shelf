@@ -1,0 +1,99 @@
+use rusqlite::Connection;
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Schema migrations, applied in order. Index + 1 is stored in `PRAGMA user_version`.
+/// Never edit a released migration — append a new one.
+const MIGRATIONS: &[&str] = &[r#"
+CREATE TABLE game (
+    id                INTEGER PRIMARY KEY,
+    title             TEXT    NOT NULL,
+    sort_title        TEXT    NOT NULL,
+    favorite          INTEGER NOT NULL DEFAULT 0,
+    hidden            INTEGER NOT NULL DEFAULT 0,
+    cover_file        TEXT,
+    default_source_id INTEGER,
+    added_at          INTEGER NOT NULL
+);
+
+-- One copy of a game on one store. Several sources can point at the same game (merged tile).
+CREATE TABLE game_source (
+    id                     INTEGER PRIMARY KEY,
+    game_id                INTEGER NOT NULL REFERENCES game(id) ON DELETE CASCADE,
+    store                  TEXT    NOT NULL,
+    store_game_id          TEXT    NOT NULL,
+    installed              INTEGER NOT NULL DEFAULT 0,
+    install_path           TEXT,
+    exe_path               TEXT,
+    launch_args            TEXT,
+    launch_uri             TEXT,
+    store_playtime_minutes INTEGER NOT NULL DEFAULT 0,
+    store_last_played      INTEGER,
+    UNIQUE (store, store_game_id)
+);
+CREATE INDEX idx_source_game ON game_source(game_id);
+
+CREATE TABLE collection (
+    id         INTEGER PRIMARY KEY,
+    name       TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+    sort_order INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE collection_game (
+    collection_id INTEGER NOT NULL REFERENCES collection(id) ON DELETE CASCADE,
+    game_id       INTEGER NOT NULL REFERENCES game(id) ON DELETE CASCADE,
+    PRIMARY KEY (collection_id, game_id)
+);
+
+-- Sessions tracked by Shelf itself. ended_at is updated periodically while running,
+-- so a crash or closing Shelf mid-session loses at most a few seconds.
+CREATE TABLE play_session (
+    id         INTEGER PRIMARY KEY,
+    game_id    INTEGER NOT NULL REFERENCES game(id) ON DELETE CASCADE,
+    source_id  INTEGER REFERENCES game_source(id) ON DELETE SET NULL,
+    started_at INTEGER NOT NULL,
+    ended_at   INTEGER NOT NULL
+);
+CREATE INDEX idx_session_game ON play_session(game_id);
+
+CREATE TABLE setting (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"#];
+
+pub fn open(path: &Path) -> rusqlite::Result<Connection> {
+    let conn = Connection::open(path)?;
+    conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;")?;
+    migrate(&conn)?;
+    Ok(conn)
+}
+
+fn migrate(conn: &Connection) -> rusqlite::Result<()> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    for (i, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
+        conn.execute_batch(&format!(
+            "BEGIN; {sql}\nPRAGMA user_version = {}; COMMIT;",
+            i + 1
+        ))?;
+    }
+    Ok(())
+}
+
+pub fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Lowercased title without a leading article, used for A–Z sorting.
+pub fn sort_title(title: &str) -> String {
+    let lower = title.trim().to_lowercase();
+    for article in ["the ", "a ", "an "] {
+        if let Some(rest) = lower.strip_prefix(article) {
+            return rest.trim_start().to_string();
+        }
+    }
+    lower
+}

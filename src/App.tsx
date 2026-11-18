@@ -1,0 +1,383 @@
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { ask } from "@tauri-apps/plugin-dialog";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, errorMessage } from "./api";
+import { ContextMenu, type MenuItem } from "./components/ContextMenu";
+import { GameDialog } from "./components/GameDialog";
+import { GameTile } from "./components/GameTile";
+import { Icon } from "./components/Icon";
+import { PromptDialog } from "./components/PromptDialog";
+import { Sidebar } from "./components/Sidebar";
+import { ADDABLE_RE, targetFromFile, type LaunchTarget } from "./launchTarget";
+import { STORES } from "./stores";
+import type { Collection, Game, SortKey, View } from "./types";
+import "./App.css";
+
+const SORTS: { key: SortKey; label: string }[] = [
+  { key: "title", label: "Name" },
+  { key: "lastPlayed", label: "Recently played" },
+  { key: "playtime", label: "Most played" },
+  { key: "added", label: "Recently added" },
+];
+
+type DialogState = { game: Game | null; initial?: LaunchTarget } | null;
+type MenuState = { x: number; y: number; items: MenuItem[] } | null;
+
+export default function App() {
+  const [games, setGames] = useState<Game[]>([]);
+  const [collections, setCollections] = useState<Collection[]>([]);
+  const [running, setRunning] = useState<Set<number>>(new Set());
+  const [loaded, setLoaded] = useState(false);
+  const [view, setView] = useState<View>({ kind: "all" });
+  const [search, setSearch] = useState("");
+  const [sort, setSort] = useState<SortKey>("title");
+  const [tileSize, setTileSize] = useState(180);
+  const [dialog, setDialog] = useState<DialogState>(null);
+  const [menu, setMenu] = useState<MenuState>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<Collection | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  const showError = useCallback((e: unknown) => setToast(errorMessage(e)), []);
+
+  const refresh = useCallback(async () => {
+    const [g, c] = await Promise.all([api.listGames(), api.listCollections()]);
+    setGames(g);
+    setCollections(c);
+  }, []);
+
+  // Startup: load settings, sync install status, load library, subscribe to running-game events.
+  useEffect(() => {
+    (async () => {
+      try {
+        const settings = await api.getSettings();
+        if (settings.sort) setSort(settings.sort as SortKey);
+        if (settings.tileSize) setTileSize(Number(settings.tileSize));
+        await api.syncLibrary();
+        await refresh();
+        setRunning(new Set(await api.runningGames()));
+      } catch (e) {
+        showError(e);
+      } finally {
+        setLoaded(true);
+      }
+    })();
+    const unlisten = [
+      listen<number>("game-started", (e) => setRunning((r) => new Set(r).add(e.payload))),
+      listen<number>("game-stopped", (e) => {
+        setRunning((r) => {
+          const next = new Set(r);
+          next.delete(e.payload);
+          return next;
+        });
+        refresh(); // pick up the new playtime
+      }),
+      // Drop an .exe or a shortcut onto the window to add it.
+      getCurrentWebview().onDragDropEvent((e) => {
+        if (e.payload.type !== "drop") return;
+        const file = e.payload.paths.find((p) => ADDABLE_RE.test(p));
+        if (!file) {
+          if (e.payload.paths.length) showError("Drop an .exe or a shortcut to a game to add it.");
+          return;
+        }
+        targetFromFile(file)
+          .then((initial) => setDialog({ game: null, initial }))
+          .catch(showError);
+      }),
+    ];
+    return () => unlisten.forEach((p) => p.then((f) => f()));
+  }, [refresh, showError]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 5000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        searchRef.current?.focus();
+        searchRef.current?.select();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // Persist view preferences (debounced so the slider doesn't hammer the DB).
+  useEffect(() => {
+    if (!loaded) return;
+    const t = setTimeout(() => {
+      api.setSetting("sort", sort).catch(showError);
+      api.setSetting("tileSize", String(tileSize)).catch(showError);
+    }, 400);
+    return () => clearTimeout(t);
+  }, [sort, tileSize, loaded, showError]);
+
+  // If the selected collection is deleted, fall back to All.
+  useEffect(() => {
+    if (view.kind === "collection" && !collections.some((c) => c.id === view.id)) setView({ kind: "all" });
+  }, [collections, view]);
+
+  const visibleGames = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = games.filter((g) => {
+      if (view.kind === "hidden" ? !g.hidden : g.hidden) return false;
+      if (view.kind === "installed" && !g.installed) return false;
+      if (view.kind === "favorites" && !g.favorite) return false;
+      if (view.kind === "store" && !g.sources.some((s) => s.store === view.store)) return false;
+      if (view.kind === "collection" && !g.collectionIds.includes(view.id)) return false;
+      return !q || g.title.toLowerCase().includes(q);
+    });
+    const byTitle = (a: Game, b: Game) => a.sortTitle.localeCompare(b.sortTitle, undefined, { numeric: true });
+    const cmp: Record<SortKey, (a: Game, b: Game) => number> = {
+      title: byTitle,
+      lastPlayed: (a, b) => (b.lastPlayed ?? 0) - (a.lastPlayed ?? 0) || byTitle(a, b),
+      playtime: (a, b) => b.playtimeMinutes - a.playtimeMinutes || byTitle(a, b),
+      added: (a, b) => b.addedAt - a.addedAt || byTitle(a, b),
+    };
+    return list.sort(cmp[sort]);
+  }, [games, view, search, sort]);
+
+  const viewTitle =
+    view.kind === "all" ? "All games"
+    : view.kind === "installed" ? "Installed"
+    : view.kind === "favorites" ? "Favorites"
+    : view.kind === "hidden" ? "Hidden games"
+    : view.kind === "store" ? STORES[view.store].name
+    : (collections.find((c) => c.id === view.id)?.name ?? "");
+
+  // --- actions -------------------------------------------------------------
+
+  const launch = useCallback(
+    async (game: Game) => {
+      try {
+        await api.launchGame(game.id);
+      } catch (e) {
+        showError(e);
+      }
+    },
+    [showError],
+  );
+
+  const patch = useCallback(
+    async (game: Game, p: Parameters<typeof api.updateGame>[1]) => {
+      // Optimistic update so stars/hiding feel instant.
+      setGames((gs) => gs.map((g) => (g.id === game.id ? { ...g, ...p } : g)));
+      try {
+        await api.updateGame(game.id, p);
+      } catch (e) {
+        showError(e);
+        refresh();
+      }
+    },
+    [refresh, showError],
+  );
+
+  const toggleFavorite = useCallback((g: Game) => patch(g, { favorite: !g.favorite }), [patch]);
+
+  const removeGame = async (game: Game) => {
+    const ok = await ask(`Remove "${game.title}" from Shelf?\n\nThis only removes it from your library — no game files are deleted.`, {
+      title: "Remove game",
+      kind: "warning",
+      okLabel: "Remove",
+    });
+    if (!ok) return;
+    try {
+      await api.removeGame(game.id);
+      await refresh();
+    } catch (e) {
+      showError(e);
+    }
+  };
+
+  const toggleCollection = async (game: Game, c: Collection, member: boolean) => {
+    try {
+      await api.setGameCollection(game.id, c.id, member);
+      await refresh();
+    } catch (e) {
+      showError(e);
+    }
+  };
+
+  const openGameMenu = useCallback(
+    (game: Game, x: number, y: number) => {
+      const installedSources = game.sources.filter((s) => s.installed);
+      const items: MenuItem[] = [
+        { type: "item", label: "Play", onClick: () => launch(game), disabled: !game.installed || running.has(game.id) },
+      ];
+      // Merged games: let the user pick which store copy to launch.
+      if (installedSources.length > 1) {
+        for (const s of installedSources) {
+          items.push({ type: "item", label: `Play via ${STORES[s.store].name}`, onClick: () => api.launchGame(game.id, s.id).catch(showError) });
+        }
+      }
+      items.push(
+        { type: "separator" },
+        { type: "item", label: game.favorite ? "Remove from favorites" : "Add to favorites", onClick: () => toggleFavorite(game) },
+        { type: "item", label: game.hidden ? "Unhide" : "Hide", onClick: () => patch(game, { hidden: !game.hidden }) },
+        { type: "item", label: "Edit…", onClick: () => setDialog({ game }) },
+      );
+      if (collections.length) {
+        items.push({ type: "separator" }, { type: "header", label: "Collections" });
+        for (const c of collections) {
+          const member = game.collectionIds.includes(c.id);
+          items.push({ type: "item", label: c.name, checked: member, onClick: () => toggleCollection(game, c, !member) });
+        }
+      }
+      items.push({ type: "separator" }, { type: "item", label: "Remove from library", danger: true, onClick: () => removeGame(game) });
+      setMenu({ x, y, items });
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [collections, running, launch, patch, toggleFavorite, showError],
+  );
+
+  const openCollectionMenu = (c: Collection, x: number, y: number) =>
+    setMenu({
+      x,
+      y,
+      items: [
+        {
+          type: "item",
+          label: "Rename…",
+          onClick: () => setRenaming(c),
+        },
+        {
+          type: "item",
+          label: "Delete collection",
+          danger: true,
+          onClick: async () => {
+            const ok = await ask(`Delete the collection "${c.name}"? The games stay in your library.`, {
+              title: "Delete collection",
+              kind: "warning",
+              okLabel: "Delete",
+            });
+            if (ok) api.deleteCollection(c.id).then(refresh).catch(showError);
+          },
+        },
+      ],
+    });
+
+  const createCollection = async (name: string) => {
+    try {
+      await api.createCollection(name);
+      await refresh();
+      return true;
+    } catch (e) {
+      showError(e);
+      return false;
+    }
+  };
+
+  const closeMenu = useCallback(() => setMenu(null), []);
+
+  // --- render --------------------------------------------------------------
+
+  return (
+    <div className="app">
+      <Sidebar
+        games={games}
+        collections={collections}
+        view={view}
+        onView={setView}
+        onCreateCollection={createCollection}
+        onCollectionMenu={openCollectionMenu}
+      />
+
+      <main className="main">
+        <header className="toolbar">
+          <div className="view-title">
+            <h1>{viewTitle}</h1>
+            <span className="muted">{visibleGames.length} {visibleGames.length === 1 ? "game" : "games"}</span>
+          </div>
+          <div className="search">
+            <Icon name="search" />
+            <input
+              ref={searchRef}
+              value={search}
+              placeholder="Search library  (Ctrl+F)"
+              onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(e) => e.key === "Escape" && (setSearch(""), e.currentTarget.blur())}
+            />
+          </div>
+          <select className="select" value={sort} onChange={(e) => setSort(e.target.value as SortKey)} title="Sort by">
+            {SORTS.map((s) => (
+              <option key={s.key} value={s.key}>
+                {s.label}
+              </option>
+            ))}
+          </select>
+          <input
+            className="size-slider"
+            type="range"
+            min={120}
+            max={280}
+            step={10}
+            value={tileSize}
+            onChange={(e) => setTileSize(Number(e.target.value))}
+            title="Poster size"
+          />
+          <button className="btn primary" onClick={() => setDialog({ game: null })}>
+            <Icon name="plus" /> Add game
+          </button>
+        </header>
+
+        <section className="grid-scroll">
+          {loaded && games.length === 0 ? (
+            <div className="empty">
+              <h2>Your shelf is empty</h2>
+              <p className="muted">
+                Add a game by picking its .exe, or drag an .exe or a shortcut onto this window.
+                <br />
+                Store accounts (Steam, GOG, Epic…) are coming next.
+              </p>
+              <button className="btn primary" onClick={() => setDialog({ game: null })}>
+                <Icon name="plus" /> Add your first game
+              </button>
+            </div>
+          ) : loaded && visibleGames.length === 0 ? (
+            <div className="empty">
+              <p className="muted">{search ? `No games match "${search}".` : "Nothing here yet."}</p>
+            </div>
+          ) : (
+            <div className="grid" style={{ "--tile": `${tileSize}px` } as React.CSSProperties}>
+              {visibleGames.map((g) => (
+                <GameTile
+                  key={g.id}
+                  game={g}
+                  running={running.has(g.id)}
+                  onLaunch={launch}
+                  onToggleFavorite={toggleFavorite}
+                  onContextMenu={openGameMenu}
+                />
+              ))}
+            </div>
+          )}
+        </section>
+      </main>
+
+      {menu && <ContextMenu {...menu} onClose={closeMenu} />}
+      {dialog && (
+        <GameDialog game={dialog.game} initial={dialog.initial} onClose={() => setDialog(null)} onSaved={() => refresh().catch(showError)} />
+      )}
+      {renaming && (
+        <PromptDialog
+          title="Rename collection"
+          initial={renaming.name}
+          onClose={() => setRenaming(null)}
+          onSubmit={(name) => {
+            if (name !== renaming.name) api.renameCollection(renaming.id, name).then(refresh).catch(showError);
+          }}
+        />
+      )}
+      {toast && (
+        <div className="toast" onClick={() => setToast(null)}>
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

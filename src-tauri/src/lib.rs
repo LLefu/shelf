@@ -1,0 +1,72 @@
+mod commands;
+mod db;
+mod error;
+mod launcher;
+mod library;
+mod models;
+mod shortcut;
+
+use rusqlite::Connection;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard};
+use tauri::Manager;
+
+pub struct AppState {
+    db: Mutex<Connection>,
+    /// Cached cover images, inside the app data dir.
+    covers_dir: PathBuf,
+    /// Games currently running that Shelf is tracking: game id -> start time.
+    running: Mutex<HashMap<i64, i64>>,
+}
+
+impl AppState {
+    pub fn conn(&self) -> MutexGuard<'_, Connection> {
+        self.db.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn running(&self) -> MutexGuard<'_, HashMap<i64, i64>> {
+        self.running.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let data_dir = app.path().app_data_dir()?;
+            let covers_dir = data_dir.join("covers");
+            std::fs::create_dir_all(&covers_dir)?;
+            let conn = db::open(&data_dir.join("shelf.db"))?;
+            app.manage(AppState {
+                db: Mutex::new(conn),
+                covers_dir,
+                running: Mutex::new(HashMap::new()),
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::list_games,
+            commands::sync_library,
+            commands::add_manual_game,
+            commands::update_manual_source,
+            commands::update_game,
+            commands::remove_game,
+            commands::set_cover,
+            commands::allow_image_preview,
+            commands::resolve_shortcut,
+            commands::launch_game,
+            commands::running_games,
+            commands::list_collections,
+            commands::create_collection,
+            commands::rename_collection,
+            commands::delete_collection,
+            commands::set_game_collection,
+            commands::get_settings,
+            commands::set_setting,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Shelf");
+}

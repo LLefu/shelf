@@ -1,0 +1,117 @@
+import { useState } from "react";
+import { STORES, STORE_ORDER } from "../stores";
+import type { Collection, Game, StoreId, View } from "../types";
+import { Icon } from "./Icon";
+
+interface Props {
+  games: Game[];
+  collections: Collection[];
+  view: View;
+  onView: (v: View) => void;
+  onCreateCollection: (name: string) => Promise<boolean>;
+  onCollectionMenu: (c: Collection, x: number, y: number) => void;
+}
+
+export function Sidebar({ games, collections, view, onView, onCreateCollection, onCollectionMenu }: Props) {
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState("");
+
+  const visible = games.filter((g) => !g.hidden);
+  const storeCounts = new Map<StoreId, number>();
+  for (const g of visible) {
+    for (const s of new Set(g.sources.map((s) => s.store))) storeCounts.set(s, (storeCounts.get(s) ?? 0) + 1);
+  }
+  const hiddenCount = games.length - visible.length;
+  const is = (v: View) =>
+    view.kind === v.kind &&
+    (v.kind !== "store" || (view.kind === "store" && view.store === v.store)) &&
+    (v.kind !== "collection" || (view.kind === "collection" && view.id === v.id));
+
+  const Item = ({ v, label, count, icon, dot }: { v: View; label: string; count: number; icon?: string; dot?: string }) => (
+    <button className={`nav-item${is(v) ? " active" : ""}`} onClick={() => onView(v)}>
+      {icon && <Icon name={icon} />}
+      {dot && <span className="store-dot" style={{ background: dot }} />}
+      <span className="nav-label">{label}</span>
+      <span className="nav-count">{count}</span>
+    </button>
+  );
+
+  const submit = async () => {
+    if (name.trim() && (await onCreateCollection(name))) {
+      setName("");
+      setAdding(false);
+    }
+  };
+
+  return (
+    <aside className="sidebar">
+      <div className="brand">
+        <span className="brand-mark" />
+        Shelf
+      </div>
+
+      <nav>
+        <div className="nav-section">Library</div>
+        <Item v={{ kind: "all" }} label="All games" count={visible.length} icon="grid" />
+        <Item v={{ kind: "installed" }} label="Installed" count={visible.filter((g) => g.installed).length} icon="download" />
+        <Item v={{ kind: "favorites" }} label="Favorites" count={visible.filter((g) => g.favorite).length} icon="star" />
+
+        {storeCounts.size > 0 && <div className="nav-section">Stores</div>}
+        {STORE_ORDER.filter((s) => storeCounts.has(s)).map((s) => (
+          <Item key={s} v={{ kind: "store", store: s }} label={STORES[s].name} count={storeCounts.get(s)!} dot={STORES[s].color} />
+        ))}
+
+        <div className="nav-section with-action">
+          Collections
+          <button className="icon-btn" title="New collection" onClick={() => setAdding(true)}>
+            <Icon name="plus" size={14} />
+          </button>
+        </div>
+        {collections.map((c) => (
+          <div
+            key={c.id}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              onCollectionMenu(c, e.clientX, e.clientY);
+            }}
+          >
+            <Item
+              v={{ kind: "collection", id: c.id }}
+              label={c.name}
+              count={visible.filter((g) => g.collectionIds.includes(c.id)).length}
+              icon="folder"
+            />
+          </div>
+        ))}
+        {adding && (
+          <input
+            className="nav-input"
+            autoFocus
+            placeholder="Collection name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") submit();
+              if (e.key === "Escape") {
+                setAdding(false);
+                setName("");
+              }
+            }}
+            onBlur={() => !name.trim() && setAdding(false)}
+          />
+        )}
+        {!adding && collections.length === 0 && (
+          <button className="nav-hint" onClick={() => setAdding(true)}>
+            + Create your first collection
+          </button>
+        )}
+      </nav>
+
+      {hiddenCount > 0 && (
+        <div className="sidebar-footer">
+          <Item v={{ kind: "hidden" }} label="Hidden" count={hiddenCount} icon="eyeoff" />
+        </div>
+      )}
+    </aside>
+  );
+}
