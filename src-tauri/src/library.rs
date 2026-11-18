@@ -347,6 +347,154 @@ pub fn get_setting(conn: &Connection, key: &str) -> Result<Option<String>> {
     Ok(conn.query_row("SELECT value FROM setting WHERE key = ?1", [key], |r| r.get(0)).optional()?)
 }
 
+/// Cached catalog lookups for a store: item id -> (title, is a game, art URL).
+pub fn catalog_cache(conn: &Connection, store: &str) -> Result<HashMap<String, (Option<String>, bool, Option<String>)>> {
+    let mut stmt = conn.prepare("SELECT item_id, title, is_game, art_url FROM catalog_cache WHERE store = ?1")?;
+    let rows = stmt
+        .query_map([store], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?))))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
+pub fn save_catalog(conn: &Connection, store: &str, item_id: &str, title: Option<&str>, is_game: bool, art_url: Option<&str>) -> Result<()> {
+    conn.execute(
+        "INSERT OR REPLACE INTO catalog_cache (store, item_id, title, is_game, art_url, checked_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![store, item_id, title, is_game, art_url, now()],
+    )?;
+    Ok(())
+}
+
+/// Normalized title -> game id, for merging copies of the same game from different stores.
+/// Titles shared by several games are ambiguous and left out.
+fn title_index(tx: &rusqlite::Transaction) -> Result<HashMap<String, Option<i64>>> {
+    let mut index: HashMap<String, Option<i64>> = HashMap::new();
+    let mut stmt = tx.prepare("SELECT id, title FROM game")?;
+    for row in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
+        let (id, title) = row?;
+        index
+            .entry(crate::stores::steam::normalize_title(&title))
+            .and_modify(|v| *v = None)
+            .or_insert(Some(id));
+    }
+    Ok(index)
+}
+
+/// The game a new store copy belongs to: an existing game with the same title that doesn't have a
+/// copy from this store yet (merged card), or a newly created game.
+fn game_for_new_source(
+    tx: &rusqlite::Transaction,
+    index: &mut HashMap<String, Option<i64>>,
+    store: &str,
+    title: &str,
+) -> Result<i64> {
+    let key = crate::stores::steam::normalize_title(title);
+    if let Some(Some(game_id)) = index.get(&key).copied() {
+        let has_store: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM game_source WHERE game_id = ?1 AND store = ?2)",
+            params![game_id, store],
+            |r| r.get(0),
+        )?;
+        if !has_store {
+            return Ok(game_id);
+        }
+    }
+    tx.execute("INSERT INTO game (title, sort_title, added_at) VALUES (?1, ?2, ?3)", params![title, sort_title(title), now()])?;
+    let id = tx.last_insert_rowid();
+    index.entry(key).and_modify(|v| *v = None).or_insert(Some(id));
+    Ok(id)
+}
+
+/// Merges one store's games (Epic, GOG) into the library. `entries` is the complete list for the
+/// store (owned + installed); copies no longer in it are removed. Returns (added, updated).
+pub fn apply_store(
+    conn: &mut Connection,
+    store: &str,
+    entries: &[crate::stores::StoreEntry],
+    covers_dir: &Path,
+) -> Result<(usize, usize)> {
+    type Row = (i64, bool, Option<String>, Option<String>, Option<String>, i64, Option<String>);
+    let tx = conn.transaction()?;
+    let existing: HashMap<String, Row> = {
+        let mut stmt = tx.prepare(
+            "SELECT store_game_id, id, installed, install_path, exe_path, launch_args, store_playtime_minutes, art_url
+             FROM game_source WHERE store = ?1",
+        )?;
+        stmt.query_map([store], |r| {
+            Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)))
+        })?
+        .collect::<rusqlite::Result<_>>()?
+    };
+    let mut index = title_index(&tx)?;
+    let (mut added, mut updated) = (0, 0);
+    let mut seen = std::collections::HashSet::new();
+
+    for e in entries {
+        seen.insert(e.id.as_str());
+        let path = e.installed.as_ref().map(|i| i.path.clone());
+        let exe = e.installed.as_ref().and_then(|i| i.exe.clone());
+        let args = e.installed.as_ref().and_then(|i| i.args.clone());
+        match existing.get(&e.id) {
+            Some((id, was_installed, old_path, old_exe, old_args, old_playtime, old_art)) => {
+                let changed = *was_installed != e.installed.is_some()
+                    || (e.installed.is_some() && (old_path != &path || old_exe != &exe || old_args != &args))
+                    || e.playtime_minutes.is_some_and(|p| p != *old_playtime)
+                    || (e.art_url.is_some() && old_art != &e.art_url);
+                if changed {
+                    tx.execute(
+                        "UPDATE game_source SET installed = ?2,
+                            install_path = CASE WHEN ?2 THEN ?3 ELSE install_path END,
+                            exe_path = CASE WHEN ?2 THEN ?4 ELSE exe_path END,
+                            launch_args = CASE WHEN ?2 THEN ?5 ELSE launch_args END,
+                            store_playtime_minutes = COALESCE(?6, store_playtime_minutes),
+                            store_last_played = COALESCE(?7, store_last_played),
+                            launch_uri = COALESCE(?8, launch_uri),
+                            art_url = COALESCE(?9, art_url)
+                         WHERE id = ?1",
+                        params![id, e.installed.is_some(), path, exe, args, e.playtime_minutes, e.last_played, e.launch_uri, e.art_url],
+                    )?;
+                    updated += 1;
+                }
+            }
+            None => {
+                let game_id = game_for_new_source(&tx, &mut index, store, &e.title)?;
+                tx.execute(
+                    "INSERT INTO game_source (game_id, store, store_game_id, installed, install_path, exe_path, launch_args,
+                                              launch_uri, store_playtime_minutes, store_last_played, art_url, ownership)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'owned')",
+                    params![
+                        game_id,
+                        store,
+                        e.id,
+                        e.installed.is_some(),
+                        path,
+                        exe,
+                        args,
+                        e.launch_uri,
+                        e.playtime_minutes.unwrap_or(0),
+                        e.last_played,
+                        e.art_url
+                    ],
+                )?;
+                added += 1;
+            }
+        }
+    }
+
+    // Copies the store no longer lists (refunded, filtered out, uninstalled offline installs).
+    let mut removed_art = Vec::new();
+    for (id, row) in &existing {
+        if !seen.contains(id.as_str()) {
+            remove_source(&tx, row.0, &mut removed_art)?;
+            updated += 1;
+        }
+    }
+    tx.commit()?;
+    for f in removed_art {
+        let _ = std::fs::remove_file(covers_dir.join(f));
+    }
+    Ok((added, updated))
+}
+
 /// Merges Steam data into the library. `installed` is the local scan (authoritative for install state).
 /// `owned` is the Web API result and `family` the games borrowed through Steam Families (with your
 /// playtime); either is `None` if it isn't configured or failed, and then that part is left alone.
@@ -400,6 +548,7 @@ pub fn apply_steam(
         .collect::<rusqlite::Result<_>>()?
     };
 
+    let mut index = title_index(&tx)?;
     // Union of owned + family + installed. Owned wins over family.
     let mut entries: HashMap<String, Entry> = HashMap::new();
     for (list, ownership) in [(family, "family"), (owned, "owned")] {
@@ -474,11 +623,7 @@ pub fn apply_steam(
                 }
             }
             None => {
-                tx.execute(
-                    "INSERT INTO game (title, sort_title, added_at) VALUES (?1, ?2, ?3)",
-                    params![e.name, sort_title(e.name), now()],
-                )?;
-                let game_id = tx.last_insert_rowid();
+                let game_id = game_for_new_source(&tx, &mut index, "steam", e.name)?;
                 tx.execute(
                     "INSERT INTO game_source (game_id, store, store_game_id, installed, install_path, launch_uri,
                                               store_playtime_minutes, store_last_played, ownership)
@@ -673,6 +818,47 @@ mod tests {
         assert!(ownership(&conn, "50").is_some());
         apply_steam(&mut conn, &[], Some(&[g(60, "Mine", 10)]), Some(&[]), &keep, &covers).unwrap();
         assert!(!list_games(&conn, &covers).unwrap().iter().any(|x| x.title == "Borrowed"));
+        let _ = std::fs::remove_dir_all(covers.parent().unwrap());
+    }
+
+    #[test]
+    fn stores_merge_into_one_card() {
+        use crate::stores::steam::OwnedGame;
+        use crate::stores::{Install, StoreEntry};
+        let (mut conn, covers, _) = setup();
+        let keep = |id: &str, name: &str| crate::stores::steam::is_game(id.parse().unwrap_or(0), name, None);
+        apply_steam(&mut conn, &[], Some(&[OwnedGame { appid: 1, name: "Control".into(), playtime_minutes: 60, last_played: None }]), None, &keep, &covers)
+            .unwrap();
+
+        let entry = |id: &str, title: &str, installed: bool| StoreEntry {
+            id: id.into(),
+            title: title.into(),
+            installed: installed.then(|| Install { path: r"D:\Games\X".into(), exe: Some(r"D:\Games\X\x.exe".into()), args: None }),
+            playtime_minutes: Some(30),
+            last_played: None,
+            launch_uri: None,
+            art_url: Some("https://art".into()),
+        };
+        // "CONTROL™" on Epic joins the Steam card; a different game gets its own.
+        let (added, _) = apply_store(&mut conn, "epic", &[entry("ctl", "CONTROL™", false), entry("cel", "Celeste", true)], &covers).unwrap();
+        assert_eq!(added, 2);
+        let games = list_games(&conn, &covers).unwrap();
+        assert_eq!(games.len(), 2);
+        let control = games.iter().find(|g| g.title == "Control").unwrap();
+        assert_eq!(control.sources.len(), 2);
+        assert_eq!(control.playtime_minutes, 90, "playtime adds up across stores");
+        assert!(games.iter().find(|g| g.title == "Celeste").unwrap().installed);
+
+        // Two copies from the same store never merge into one card.
+        let (added, _) = apply_store(&mut conn, "epic", &[entry("ctl", "CONTROL™", false), entry("cel", "Celeste", true), entry("cel2", "Celeste", false)], &covers).unwrap();
+        assert_eq!(added, 1);
+        assert_eq!(list_games(&conn, &covers).unwrap().len(), 3);
+
+        // No longer listed by the store: removed, and the Steam copy of Control stays.
+        apply_store(&mut conn, "epic", &[], &covers).unwrap();
+        let games = list_games(&conn, &covers).unwrap();
+        assert_eq!(games.len(), 1);
+        assert_eq!(games[0].sources.len(), 1);
         let _ = std::fs::remove_dir_all(covers.parent().unwrap());
     }
 

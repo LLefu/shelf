@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { canInstall, formatPlaytime } from "../stores";
+import { STORES, canInstall, formatPlaytime, installStore } from "../stores";
 import type { Game } from "../types";
 import { AchievementRing } from "./AchievementRing";
 import { Cover } from "./Cover";
@@ -21,7 +21,7 @@ export const GameTile = memo(function GameTile({ game, running, onLaunch, onCont
       className={`tile${game.installed ? "" : " not-installed"}${running ? " running" : ""}`}
       role="button"
       tabIndex={0}
-      aria-label={running ? `${game.title} is running` : game.installed ? `Play ${game.title}` : installable ? `Install ${game.title} via Steam` : game.title}
+      aria-label={running ? `${game.title} is running` : game.installed ? `Play ${game.title}` : installable ? `Install ${game.title} via ${STORES[installStore(game)!].name}` : game.title}
       onClick={() => onLaunch(game)}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {

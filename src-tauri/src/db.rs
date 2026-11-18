@@ -89,6 +89,19 @@ ALTER TABLE game_source ADD COLUMN ownership TEXT;
 // 5: the Steam Web API key option was removed (Steam sign-in covers everything).
 r#"
 DELETE FROM setting WHERE key = 'steam_id';
+"#,
+// 6: Epic + GOG: portrait art URL from a store's catalog; catalog lookups cached per store item.
+r#"
+ALTER TABLE game_source ADD COLUMN art_url TEXT;
+CREATE TABLE catalog_cache (
+    store      TEXT    NOT NULL,
+    item_id    TEXT    NOT NULL,
+    title      TEXT,
+    is_game    INTEGER NOT NULL DEFAULT 1,
+    art_url    TEXT,
+    checked_at INTEGER NOT NULL,
+    PRIMARY KEY (store, item_id)
+);
 "#];
 
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {

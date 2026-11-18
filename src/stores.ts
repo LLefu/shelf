@@ -35,7 +35,15 @@ export function formatLastPlayed(ts: number | null): string {
   return new Date(ts * 1000).toLocaleDateString();
 }
 
+/** The store Shelf hands installs to (Steam first, like the backend), or null if none can. */
+export function installStore(game: Game): StoreId | null {
+  for (const s of ["steam", "gog", "epic"] as StoreId[]) {
+    if (game.sources.some((src) => src.store === s)) return s;
+  }
+  return null;
+}
+
 /** Not installed, but a store can install it for us. */
 export function canInstall(game: Game): boolean {
-  return game.sources.some((s) => s.store === "steam");
+  return installStore(game) !== null;
 }

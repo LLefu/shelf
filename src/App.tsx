@@ -12,7 +12,7 @@ import { CoverPicker } from "./components/CoverPicker";
 import { SettingsPage } from "./components/SettingsPage";
 import { Sidebar } from "./components/Sidebar";
 import { ADDABLE_RE, targetFromFile, type LaunchTarget } from "./launchTarget";
-import { STORES, canInstall } from "./stores";
+import { STORES, canInstall, installStore } from "./stores";
 import type { Collection, Game, SortKey, SteamSettings, View } from "./types";
 import "./App.css";
 
@@ -252,7 +252,7 @@ export default function App() {
       const installedSources = game.sources.filter((s) => s.installed);
       const items: MenuItem[] =
         !game.installed && canInstall(game)
-          ? [{ type: "item", label: "Install via Steam", onClick: () => launch(game) }]
+          ? [{ type: "item", label: `Install via ${STORES[installStore(game)!].name}`, onClick: () => launch(game) }]
           : [{ type: "item", label: "Play", onClick: () => launch(game), disabled: !game.installed || running.has(game.id) }];
       // Merged games: let the user pick which store copy to launch.
       if (installedSources.length > 1) {

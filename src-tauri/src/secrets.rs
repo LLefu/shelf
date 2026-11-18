@@ -87,21 +87,60 @@ mod imp {
         Ok(())
     }
 }
-
 pub const SGDB_API_KEY: &str = "sgdb_api_key";
 /// Steam sign-in (family library): short-lived access token, and the long-lived refresh token.
 pub const STEAM_WEB_TOKEN: &str = "steam_web_token";
 pub const STEAM_REFRESH_TOKEN: &str = "steam_refresh_token";
+pub const EPIC_ACCESS_TOKEN: &str = "epic_access_token";
+pub const EPIC_REFRESH_TOKEN: &str = "epic_refresh_token";
+pub const GOG_ACCESS_TOKEN: &str = "gog_access_token";
+pub const GOG_REFRESH_TOKEN: &str = "gog_refresh_token";
+
+/// Credential Manager blobs are capped at 2560 bytes; longer values are split into numbered parts.
+const CHUNK: usize = 2000;
+const CHUNK_MARKER: &str = "\u{1}chunks:";
 
 pub fn get(name: &str) -> Result<Option<String>> {
-    imp::get(name)
+    let Some(v) = imp::get(name)? else { return Ok(None) };
+    let Some(n) = v.strip_prefix(CHUNK_MARKER).and_then(|n| n.parse::<usize>().ok()) else { return Ok(Some(v)) };
+    let mut out = String::new();
+    for i in 0..n {
+        match imp::get(&format!("{name}#{i}"))? {
+            Some(part) => out.push_str(&part),
+            None => return Ok(None), // incomplete: treat as missing
+        }
+    }
+    Ok(Some(out))
 }
 
 pub fn set(name: &str, value: &str) -> Result<()> {
-    imp::set(name, value)
+    delete(name)?;
+    if value.len() <= CHUNK {
+        return imp::set(name, value);
+    }
+    // Tokens are ASCII, but split on char boundaries anyway.
+    let mut parts = Vec::new();
+    let mut rest = value;
+    while !rest.is_empty() {
+        let mut end = rest.len().min(CHUNK);
+        while !rest.is_char_boundary(end) {
+            end -= 1;
+        }
+        parts.push(&rest[..end]);
+        rest = &rest[end..];
+    }
+    for (i, part) in parts.iter().enumerate() {
+        imp::set(&format!("{name}#{i}"), part)?;
+    }
+    imp::set(name, &format!("{CHUNK_MARKER}{}", parts.len()))
 }
 
 pub fn delete(name: &str) -> Result<()> {
+    if let Some(n) = imp::get(name)?.and_then(|v| v.strip_prefix(CHUNK_MARKER).and_then(|n| n.parse::<usize>().ok())) {
+        for i in 0..n {
+            imp::delete(&format!("{name}#{i}"))?;
+        }
+    }
     imp::delete(name)
 }
 
@@ -115,6 +154,19 @@ mod tests {
         assert_eq!(super::get(&name).unwrap().as_deref(), Some("s3cret"));
         super::delete(&name).unwrap();
         assert_eq!(super::get(&name).unwrap(), None);
+    }
+
+    #[test]
+    fn long_values_are_chunked() {
+        let name = format!("test-long-{}", std::process::id());
+        let long: String = (0..5000).map(|i| char::from(b'a' + (i % 26) as u8)).collect();
+        super::set(&name, &long).unwrap();
+        assert_eq!(super::get(&name).unwrap().as_deref(), Some(long.as_str()));
+        super::set(&name, "short").unwrap();
+        assert_eq!(super::get(&name).unwrap().as_deref(), Some("short"));
+        super::delete(&name).unwrap();
+        assert_eq!(super::get(&name).unwrap(), None);
+        assert_eq!(super::imp::get(&format!("{name}#0")).unwrap(), None, "parts cleaned up");
     }
 
     #[test]

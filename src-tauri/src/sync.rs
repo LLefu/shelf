@@ -3,7 +3,7 @@
 use crate::db::now;
 use crate::error::{Error, Result};
 use crate::models::SyncReport;
-use crate::stores::{sgdb, steam, steam_web};
+use crate::stores::{epic, gog, sgdb, steam, steam_web};
 use crate::{library, secrets, AppState};
 use futures_util::StreamExt;
 use rusqlite::params;
@@ -36,6 +36,17 @@ pub async fn sync_all(app: &AppHandle) -> Result<SyncReport> {
             }
         }
         Err(e) => report.errors.push(format!("Steam: {e}")),
+    }
+
+    // Epic and GOG after Steam, so their copies of games you have on Steam merge into those cards.
+    for (name, result) in [("Epic Games", sync_epic(&state).await), ("GOG", sync_gog(&state).await)] {
+        match result {
+            Ok((added, updated)) => {
+                report.added += added;
+                report.updated += updated;
+            }
+            Err(e) => report.errors.push(format!("{name}: {e}")),
+        }
     }
 
     spawn_art_fetch(app.clone());
@@ -104,6 +115,93 @@ async fn sync_steam(app: &AppHandle) -> Result<(usize, usize, Option<Error>)> {
         spawn_achievements_fetch(app.clone());
     }
     Ok((added, updated, api_error))
+}
+
+const CATALOG_CONCURRENCY: usize = 6;
+
+/// GOG: owned games (when signed in) + installed games. If the owned list can't be fetched,
+/// nothing is changed, so a network hiccup never removes games.
+async fn sync_gog(state: &AppState) -> Result<(usize, usize)> {
+    let installed = tauri::async_runtime::spawn_blocking(gog::installed).await.map_err(|e| Error(e.to_string()))?;
+    let owned_ids = gog::owned_ids(&state.http).await?;
+    if owned_ids.is_none() && installed.is_empty() {
+        // Not signed in and nothing installed: forget GOG games from an earlier sign-in.
+        return library::apply_store(&mut state.conn(), "gog", &[], &state.covers_dir);
+    }
+    let owned_ids = owned_ids.unwrap_or_default();
+
+    // Look up titles/art/type for products we haven't seen before.
+    let cache = library::catalog_cache(&state.conn(), "gog")?;
+    let unknown: Vec<u64> = owned_ids.iter().copied().filter(|id| !cache.contains_key(&id.to_string())).collect();
+    let client = state.http.clone();
+    let mut lookups = futures_util::stream::iter(unknown)
+        .map(|id| {
+            let client = client.clone();
+            async move { (id, gog::product_info(&client, id).await) }
+        })
+        .buffer_unordered(CATALOG_CONCURRENCY);
+    while let Some((id, info)) = lookups.next().await {
+        match info {
+            Ok(Some((title, is_game, art))) => {
+                library::save_catalog(&state.conn(), "gog", &id.to_string(), Some(&title), is_game, art.as_deref())?
+            }
+            Ok(None) => library::save_catalog(&state.conn(), "gog", &id.to_string(), None, false, None)?,
+            Err(_) => {} // retried next sync
+        }
+    }
+    let cache = library::catalog_cache(&state.conn(), "gog")?;
+    let owned: Vec<(String, String, Option<String>)> = owned_ids
+        .iter()
+        .filter_map(|id| {
+            let (title, is_game, art) = cache.get(&id.to_string())?;
+            if !*is_game {
+                return None;
+            }
+            Some((id.to_string(), title.clone()?, art.clone()))
+        })
+        .collect();
+    let entries = gog::entries(&owned, installed);
+    library::apply_store(&mut state.conn(), "gog", &entries, &state.covers_dir)
+}
+
+/// Epic: owned games with playtime (only when signed in). Unchanged on errors.
+async fn sync_epic(state: &AppState) -> Result<(usize, usize)> {
+    let Some(lib) = epic::library(&state.http).await? else {
+        return library::apply_store(&mut state.conn(), "epic", &[], &state.covers_dir);
+    };
+    let cache = library::catalog_cache(&state.conn(), "epic")?;
+    let unknown: Vec<epic::LibraryRecord> =
+        lib.records.iter().filter(|r| !cache.contains_key(&r.catalog_item_id)).cloned().collect();
+    let mut lookups = futures_util::stream::iter(unknown)
+        .map(|r| {
+            let (client, lib) = (state.http.clone(), &lib);
+            async move { (r.catalog_item_id.clone(), epic::catalog_info(&client, lib, &r).await) }
+        })
+        .buffer_unordered(CATALOG_CONCURRENCY);
+    while let Some((id, info)) = lookups.next().await {
+        match info {
+            Ok(Some((title, is_game, art))) => library::save_catalog(&state.conn(), "epic", &id, Some(&title), is_game, art.as_deref())?,
+            Ok(None) => library::save_catalog(&state.conn(), "epic", &id, None, false, None)?,
+            Err(_) => {}
+        }
+    }
+    let cache = library::catalog_cache(&state.conn(), "epic")?;
+    let mut seen = std::collections::HashSet::new();
+    let owned: Vec<(epic::LibraryRecord, String, Option<String>)> = lib
+        .records
+        .iter()
+        .filter(|r| seen.insert(r.app_name.clone()))
+        .filter_map(|r| {
+            let (title, is_game, art) = cache.get(&r.catalog_item_id)?;
+            if !*is_game {
+                return None;
+            }
+            Some((r.clone(), title.clone()?, art.clone()))
+        })
+        .collect();
+    let installed = tauri::async_runtime::spawn_blocking(epic::installed).await.map_err(|e| Error(e.to_string()))?;
+    let entries = epic::entries(&owned, &lib.playtime, installed);
+    library::apply_store(&mut state.conn(), "epic", &entries, &state.covers_dir)
 }
 
 /// Borrowed games with your own playtime, or `None` when not signed in / not in a family.
@@ -244,7 +342,7 @@ pub fn spawn_art_fetch(app: AppHandle) {
 /// What to look up art for: a Steam game by app id, or any other game by title.
 enum ArtJob {
     Steam { game_id: i64, appid: String, title: String },
-    ByTitle { game_id: i64, title: String },
+    ByTitle { game_id: i64, title: String, art_url: Option<String> },
 }
 
 async fn fetch_missing_art(app: &AppHandle) -> Result<()> {
@@ -263,11 +361,13 @@ async fn fetch_missing_art(app: &AppHandle) -> Result<()> {
             .collect::<rusqlite::Result<_>>()?;
         let by_title: Vec<ArtJob> = conn
             .prepare(
-                "SELECT g.id, g.title FROM game g
+                "SELECT g.id, g.title,
+                        (SELECT art_url FROM game_source s WHERE s.game_id = g.id AND s.art_url IS NOT NULL LIMIT 1)
+                 FROM game g
                  WHERE g.art_file IS NULL AND (g.art_checked_at IS NULL OR g.art_checked_at < ?1)
                    AND NOT EXISTS (SELECT 1 FROM game_source s WHERE s.game_id = g.id AND s.store = 'steam')",
             )?
-            .query_map([cutoff], |r| Ok(ArtJob::ByTitle { game_id: r.get(0)?, title: r.get(1)? }))?
+            .query_map([cutoff], |r| Ok(ArtJob::ByTitle { game_id: r.get(0)?, title: r.get(1)?, art_url: r.get(2)? }))?
             .collect::<rusqlite::Result<_>>()?;
         jobs.extend(by_title);
         jobs
@@ -287,7 +387,14 @@ async fn fetch_missing_art(app: &AppHandle) -> Result<()> {
             async move {
                 let (game_id, title, appid) = match job {
                     ArtJob::Steam { game_id, appid, title } => (game_id, title, Some(appid)),
-                    ArtJob::ByTitle { game_id, title } => {
+                    ArtJob::ByTitle { game_id, title, art_url } => {
+                        // 0. The store's own portrait art (Epic, GOG).
+                        if let Some(url) = art_url {
+                            let file = format!("store-{game_id}.{}", image_ext(&url));
+                            if download_first(&client, std::slice::from_ref(&url), &covers.join(&file)).await {
+                                return (game_id, Some(file));
+                            }
+                        }
                         let appid = steam::find_app_by_title(&client, &title).await.map(|id| id.to_string());
                         (game_id, title, appid)
                     }

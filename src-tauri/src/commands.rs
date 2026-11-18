@@ -259,3 +259,56 @@ pub fn steam_sign_out(state: State<AppState>) -> Result<SteamSettings> {
     steam_web::sign_out()?;
     steam_settings(&state)
 }
+
+// ---------- Epic Games + GOG accounts ----------
+
+use crate::stores::{epic, gog};
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoreAccounts {
+    pub epic: Option<String>,
+    pub gog: Option<String>,
+}
+
+/// Signed-in Epic/GOG accounts (display name, or "Signed in" when the store didn't give one).
+#[tauri::command]
+pub fn get_store_accounts(state: State<AppState>) -> Result<StoreAccounts> {
+    let conn = state.conn();
+    let name = |signed_in: bool, setting: &str| -> Result<Option<String>> {
+        Ok(signed_in.then(|| library::get_setting(&conn, setting).ok().flatten().unwrap_or_else(|| "Signed in".into())))
+    };
+    Ok(StoreAccounts {
+        epic: name(epic::is_signed_in()?, epic::ACCOUNT_SETTING)?,
+        gog: name(gog::is_signed_in()?, gog::USER_SETTING)?,
+    })
+}
+
+/// Opens the store's own login page in a Shelf window and waits for the sign-in to finish.
+#[tauri::command]
+pub async fn store_sign_in(app: AppHandle, store: String) -> Result<StoreAccounts> {
+    let state = app.state::<AppState>();
+    match store.as_str() {
+        "epic" => {
+            let (account, name) = epic::sign_in(&app, &state.http).await?;
+            library::set_setting(&state.conn(), epic::ACCOUNT_SETTING, &name.unwrap_or(account))?;
+        }
+        "gog" => {
+            gog::sign_in(&app, &state.http).await?;
+            library::set_setting(&state.conn(), gog::USER_SETTING, "Signed in")?;
+        }
+        _ => return Err("Unknown store".into()),
+    }
+    get_store_accounts(state)
+}
+
+/// Signs out; that store's games leave the library on the next sync (installed GOG games stay).
+#[tauri::command]
+pub fn store_sign_out(state: State<AppState>, store: String) -> Result<StoreAccounts> {
+    match store.as_str() {
+        "epic" => epic::sign_out()?,
+        "gog" => gog::sign_out()?,
+        _ => return Err("Unknown store".into()),
+    }
+    get_store_accounts(state)
+}

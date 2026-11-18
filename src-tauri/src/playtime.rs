@@ -30,6 +30,8 @@ pub struct WatchedGame {
     pub source_id: i64,
     /// Folder whose processes belong to this game, if it's specific enough to be safe.
     pub folder: Option<PathBuf>,
+    /// Record play sessions (false when the store reports playtime itself).
+    pub record: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -182,7 +184,11 @@ fn folder_key(folder: &Path) -> String {
 /// The folder to watch for a game's executable, or `None` if it's too broad to attribute
 /// processes safely (a drive root, a top-level folder, or a system folder).
 pub fn watch_folder(exe: &Path) -> Option<PathBuf> {
-    let folder = exe.parent()?;
+    watch_dir(exe.parent()?)
+}
+
+/// `folder` itself, if it's specific enough to attribute processes to one game.
+pub fn watch_dir(folder: &Path) -> Option<PathBuf> {
     let key = folder_key(folder);
     let depth = key.trim_end_matches('\\').split('\\').count(); // "d:" = 1, "d:\games" = 2
     let system = ["\\windows\\", "\\program files\\", "\\program files (x86)\\", "\\programdata\\"];
@@ -199,7 +205,7 @@ mod tests {
     }
 
     fn game(id: i64, exe: &str) -> WatchedGame {
-        WatchedGame { game_id: id, source_id: id * 10, folder: watch_folder(Path::new(exe)) }
+        WatchedGame { game_id: id, source_id: id * 10, folder: watch_folder(Path::new(exe)), record: true }
     }
 
     #[test]
@@ -347,12 +353,15 @@ pub fn spawn_service(app: AppHandle, roots: Receiver<(i64, i64, u32)>) {
                     Event::Started { game_id, source_id } => {
                         let t = now();
                         let conn = state.conn();
-                        if conn
-                            .execute(
-                                "INSERT INTO play_session (game_id, source_id, started_at, ended_at) VALUES (?1, ?2, ?3, ?3)",
-                                params![game_id, source_id, t],
-                            )
-                            .is_ok()
+                        // Stores that report playtime themselves (Steam, Epic) only get the "Playing" status.
+                        let record = games.iter().any(|g| g.source_id == source_id && g.record);
+                        if record
+                            && conn
+                                .execute(
+                                    "INSERT INTO play_session (game_id, source_id, started_at, ended_at) VALUES (?1, ?2, ?3, ?3)",
+                                    params![game_id, source_id, t],
+                                )
+                                .is_ok()
                         {
                             sessions.insert(game_id, conn.last_insert_rowid());
                         }
@@ -381,18 +390,30 @@ pub fn spawn_service(app: AppHandle, roots: Receiver<(i64, i64, u32)>) {
     });
 }
 
-/// Installed manual games and the folder to watch for each.
+/// Installed games and the folder to watch for each: a manual game's exe folder, a store game's
+/// install folder. Sessions are only recorded for stores that don't report playtime themselves.
 fn watched_games(app: &AppHandle) -> Vec<WatchedGame> {
     let state = app.state::<AppState>();
     let conn = state.conn();
-    let Ok(mut stmt) = conn.prepare(
-        "SELECT game_id, id, exe_path FROM game_source WHERE store = 'manual' AND installed = 1 AND exe_path IS NOT NULL",
-    ) else {
+    let Ok(mut stmt) =
+        conn.prepare("SELECT game_id, id, store, exe_path, install_path FROM game_source WHERE installed = 1")
+    else {
         return Vec::new();
     };
     stmt.query_map([], |r| {
-        let exe: String = r.get(2)?;
-        Ok(WatchedGame { game_id: r.get(0)?, source_id: r.get(1)?, folder: watch_folder(Path::new(&exe)) })
+        let store: String = r.get(2)?;
+        let exe: Option<String> = r.get(3)?;
+        let install: Option<String> = r.get(4)?;
+        let folder = match store.as_str() {
+            "manual" => exe.as_deref().and_then(|e| watch_folder(Path::new(e))),
+            _ => install.as_deref().and_then(|d| watch_dir(Path::new(d))),
+        };
+        Ok(WatchedGame {
+            game_id: r.get(0)?,
+            source_id: r.get(1)?,
+            folder,
+            record: !crate::models::store_reports_playtime(&store),
+        })
     })
     .map(|rows| rows.filter_map(|r| r.ok()).collect())
     .unwrap_or_default()

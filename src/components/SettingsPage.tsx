@@ -91,6 +91,9 @@ export function SettingsPage({ syncing, onSync }: Props) {
         {status && <p className={status.ok ? "ok" : "error"}>{status.text}</p>}
       </section>
 
+      <StoreAccountCard store="epic" onSync={onSync} />
+      <StoreAccountCard store="gog" onSync={onSync} />
+
       <SgdbCard />
 
       <section className="card">
@@ -204,6 +207,89 @@ function SgdbCard() {
           </button>
         </div>
       </form>
+    </section>
+  );
+}
+
+const ACCOUNT_INFO: Record<"epic" | "gog", { name: string; signedOut: string; signedIn: string }> = {
+  epic: {
+    name: "Epic Games",
+    signedOut:
+      "Sign in to see every game you own on Epic, with playtime. Epic's own login page opens in a small window and closes by itself when you're done.",
+    signedIn: "Shelf sees every game you own on Epic, with playtime. Installed games are detected from the Epic launcher.",
+  },
+  gog: {
+    name: "GOG",
+    signedOut:
+      "Sign in to see every game you own on GOG. Installed GOG games are detected either way. GOG's own login page opens in a small window and closes by itself when you're done.",
+    signedIn: "Shelf sees every game you own on GOG. Installed games launch directly and their playtime is tracked by Shelf.",
+  },
+};
+
+/** Sign-in card for stores that use their own login page (Epic, GOG). */
+function StoreAccountCard({ store, onSync }: { store: "epic" | "gog"; onSync: () => Promise<void> }) {
+  const [account, setAccount] = useState<string | null | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const info = ACCOUNT_INFO[store];
+
+  useEffect(() => {
+    api
+      .getStoreAccounts()
+      .then((a) => setAccount(a[store]))
+      .catch((e) => setStatus({ ok: false, text: errorMessage(e) }));
+  }, [store]);
+
+  const signIn = async () => {
+    setBusy(true);
+    setStatus(null);
+    try {
+      const a = await api.storeSignIn(store);
+      setAccount(a[store]);
+      setStatus({ ok: true, text: "Signed in. Syncing…" });
+      await onSync();
+      setStatus({ ok: true, text: "Signed in and synced." });
+    } catch (e) {
+      setStatus({ ok: false, text: errorMessage(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const signOut = async () => {
+    try {
+      const a = await api.storeSignOut(store);
+      setAccount(a[store]);
+      setStatus({ ok: true, text: `Signed out. Your ${info.name} games leave Shelf on the next sync.` });
+    } catch (e) {
+      setStatus({ ok: false, text: errorMessage(e) });
+    }
+  };
+
+  return (
+    <section className="card">
+      <header className="card-head">
+        <span className="card-icon">
+          <StoreIcon store={store} size={20} />
+        </span>
+        <div>
+          <h2>{info.name}</h2>
+          <p className="muted">{account ? `Signed in${account !== "Signed in" ? ` as ${account}` : ""}` : "Not signed in"}</p>
+        </div>
+      </header>
+      <div className="signin-row">
+        <p className="muted small">{account ? info.signedIn : info.signedOut}</p>
+        {account ? (
+          <button className="btn ghost" onClick={signOut} disabled={busy}>
+            Sign out
+          </button>
+        ) : (
+          <button className="btn primary" onClick={signIn} disabled={busy || account === undefined}>
+            {busy ? "Waiting for sign-in…" : `Sign in to ${info.name}`}
+          </button>
+        )}
+      </div>
+      {status && <p className={status.ok ? "ok" : "error"}>{status.text}</p>}
     </section>
   );
 }

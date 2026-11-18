@@ -55,7 +55,8 @@ pub fn launch(app: &AppHandle, game_id: i64, source_id: Option<i64>) -> Result<(
     }
 
     match (target.store.as_str(), &target.exe_path, &target.launch_uri) {
-        ("manual", Some(exe), _) => launch_exe(
+        // Manual and DRM-free store games (GOG) run their exe directly; the watcher tracks them.
+        ("manual" | "gog", Some(exe), _) => launch_exe(
             app,
             game_id,
             target.id,
@@ -64,7 +65,7 @@ pub fn launch(app: &AppHandle, game_id: i64, source_id: Option<i64>) -> Result<(
             target.install_path.as_deref(),
         ),
         (_, _, Some(uri)) => {
-            // Store launchers start the game themselves, so we can't track the process here (yet).
+            // Store launchers (Steam, Epic) start the game themselves; the watcher sees it via its folder.
             app.opener().open_url(uri, None::<&str>)?;
             Ok(())
         }
@@ -72,19 +73,27 @@ pub fn launch(app: &AppHandle, game_id: i64, source_id: Option<i64>) -> Result<(
     }
 }
 
-/// Hands installation off to the store's own client (currently Steam).
+/// Hands installation off to the store's own client (Steam, Epic launcher, GOG Galaxy / website).
+/// Steam is preferred when a game is on several stores.
 pub fn install(app: &AppHandle, game_id: i64) -> Result<()> {
     let state = app.state::<AppState>();
-    let appid: Option<String> = state
+    let source: Option<(String, String, Option<String>)> = state
         .conn()
         .query_row(
-            "SELECT store_game_id FROM game_source WHERE game_id = ?1 AND store = 'steam' ORDER BY id LIMIT 1",
+            "SELECT store, store_game_id, launch_uri FROM game_source
+             WHERE game_id = ?1 AND store IN ('steam', 'epic', 'gog')
+             ORDER BY CASE store WHEN 'steam' THEN 0 WHEN 'gog' THEN 1 ELSE 2 END LIMIT 1",
             [game_id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?;
-    let appid = appid.ok_or("Shelf can't install this game. Install it from its store's launcher.")?;
-    app.opener().open_url(crate::stores::steam::install_uri(&appid), None::<&str>)?;
+    let (store, id, launch_uri) = source.ok_or("Shelf can't install this game. Install it from its store's launcher.")?;
+    let uri = match store.as_str() {
+        "steam" => crate::stores::steam::install_uri(&id),
+        "epic" => crate::stores::epic::install_uri(launch_uri.as_deref()),
+        _ => crate::stores::gog::install_uri(&id),
+    };
+    app.opener().open_url(uri, None::<&str>)?;
     Ok(())
 }
 

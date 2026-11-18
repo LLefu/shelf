@@ -87,7 +87,7 @@ pub struct SteamSettings {
 
 /// Stores whose own playtime figure we trust over Shelf's tracked sessions.
 pub fn store_reports_playtime(store: &str) -> bool {
-    matches!(store, "steam" | "gog")
+    matches!(store, "steam" | "epic")
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
