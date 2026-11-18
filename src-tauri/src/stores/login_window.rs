@@ -1,6 +1,7 @@
-//! Shared helper for stores whose sign-in only works on their own web page (Epic, GOG):
-//! open that page in a small Shelf window, watch where it navigates, and hand back the URL of the
-//! final redirect (which carries the authorization code). The page never gets access to Shelf.
+//! Shared helper for stores whose sign-in only works on their own web page (Epic, GOG, EA,
+//! Ubisoft, Battle.net): open that page in a small Shelf window, watch where it navigates, and hand
+//! back the URL of the final redirect (and, if asked, the login session's cookies). The page never
+//! gets access to Shelf.
 
 use crate::error::{Error, Result};
 use std::sync::mpsc;
@@ -11,14 +12,28 @@ use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder};
 pub enum OnRedirect {
     /// Stop there (the code is in the URL itself).
     Block,
-    /// Let it load (the code is in the page body; read it with the window's cookies afterwards).
+    /// Let it load (the code is in the page body, or the session lives in cookies), then read the
+    /// window's cookies.
     Load,
+}
+
+/// Optional extras for a sign-in window.
+#[derive(Default)]
+pub struct Extras {
+    /// JavaScript run on every page of the window before the page's own scripts. Used when the
+    /// session only exists inside the page (local storage): the script navigates to a URL the
+    /// redirect check recognizes, carrying what it found.
+    pub init_script: Option<String>,
+    /// More URLs whose cookies to collect with [`OnRedirect::Load`], besides the redirect's own.
+    pub cookie_urls: Vec<String>,
 }
 
 pub struct Redirect {
     pub url: Url,
     /// Cookies of the login session, as a `Cookie` header value for the redirect's host.
     pub cookie_header: String,
+    /// (url, `Cookie` header value) for each of [`Extras::cookie_urls`].
+    pub cookies: Vec<(String, String)>,
 }
 
 /// Opens `start` and waits (up to 10 minutes) until a navigation matches `is_redirect`.
@@ -30,13 +45,25 @@ pub async fn sign_in(
     is_redirect: impl Fn(&Url) -> bool + Send + 'static,
     on_redirect: OnRedirect,
 ) -> Result<Redirect> {
+    sign_in_with(app, label, title, start, is_redirect, on_redirect, Extras::default()).await
+}
+
+pub async fn sign_in_with(
+    app: &AppHandle,
+    label: &str,
+    title: &str,
+    start: &str,
+    is_redirect: impl Fn(&Url) -> bool + Send + 'static,
+    on_redirect: OnRedirect,
+    extras: Extras,
+) -> Result<Redirect> {
     if let Some(w) = app.get_webview_window(label) {
         let _ = w.set_focus();
         return Err("That sign-in window is already open".into());
     }
     let (tx, rx) = mpsc::channel::<Url>();
     let block = matches!(on_redirect, OnRedirect::Block);
-    let window = WebviewWindowBuilder::new(app, label, WebviewUrl::External(start.parse().map_err(|_| Error("Bad login URL".into()))?))
+    let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(start.parse().map_err(|_| Error("Bad login URL".into()))?))
         .title(title)
         .inner_size(520.0, 760.0)
         .center()
@@ -46,33 +73,32 @@ pub async fn sign_in(
                 return !block;
             }
             true
-        })
-        .build()?;
+        });
+    if let Some(script) = &extras.init_script {
+        builder = builder.initialization_script(script);
+    }
+    let window = builder.build()?;
 
     for _ in 0..1200 {
         tokio::time::sleep(Duration::from_millis(500)).await;
         if let Ok(url) = rx.try_recv() {
-            let cookie_header = match on_redirect {
-                OnRedirect::Block => String::new(),
+            let (cookie_header, cookies) = match on_redirect {
+                OnRedirect::Block => (String::new(), Vec::new()),
                 OnRedirect::Load => {
-                    // Give the redirect page a moment to load, then read the session cookies
-                    // (off the async runtime: WebView2 cookie access must not block it).
+                    // Give the redirect page a moment to load, then read the session cookies.
                     tokio::time::sleep(Duration::from_millis(800)).await;
-                    let w = window.clone();
-                    let u = url.clone();
-                    tauri::async_runtime::spawn_blocking(move || w.cookies_for_url(u))
-                        .await
-                        .ok()
-                        .and_then(|r| r.ok())
-                        .unwrap_or_default()
-                        .iter()
-                        .map(|c| format!("{}={}", c.name(), c.value()))
-                        .collect::<Vec<_>>()
-                        .join("; ")
+                    let own = cookies_for(&window, url.clone()).await;
+                    let mut cookies = Vec::new();
+                    for u in &extras.cookie_urls {
+                        if let Ok(parsed) = u.parse::<Url>() {
+                            cookies.push((u.clone(), cookies_for(&window, parsed).await));
+                        }
+                    }
+                    (own, cookies)
                 }
             };
             let _ = window.destroy();
-            return Ok(Redirect { url, cookie_header });
+            return Ok(Redirect { url, cookie_header, cookies });
         }
         if app.get_webview_window(label).is_none() {
             return Err("Sign-in cancelled".into());
@@ -80,4 +106,19 @@ pub async fn sign_in(
     }
     let _ = window.destroy();
     Err("Sign-in timed out".into())
+}
+
+/// The window's cookies for `url` as a `Cookie` header value (read off the async runtime:
+/// WebView2 cookie access must not block it).
+async fn cookies_for(window: &tauri::WebviewWindow, url: Url) -> String {
+    let w = window.clone();
+    tauri::async_runtime::spawn_blocking(move || w.cookies_for_url(url))
+        .await
+        .ok()
+        .and_then(|r| r.ok())
+        .unwrap_or_default()
+        .iter()
+        .map(|c| format!("{}={}", c.name(), c.value()))
+        .collect::<Vec<_>>()
+        .join("; ")
 }

@@ -39,7 +39,7 @@ export function formatLastPlayed(ts: number | null): string {
 
 /** The store Shelf hands installs to (Steam first, like the backend), or null if none can. */
 export function installStore(game: Game): StoreId | null {
-  for (const s of ["steam", "gog", "epic"] as StoreId[]) {
+  for (const s of ["steam", "gog", "epic", "ea", "ubisoft", "battlenet"] as StoreId[]) {
     if (game.sources.some((src) => src.store === s)) return s;
   }
   return null;

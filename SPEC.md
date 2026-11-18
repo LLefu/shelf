@@ -1,7 +1,7 @@
 # Shelf — Specification
 
 A personal game library hub for Windows. One place that shows every game you own across
-Steam, Epic Games, GOG (and later Ubisoft Connect, Battle.net, EA) plus manually added games,
+Steam, Epic Games, GOG, EA, Ubisoft Connect, Battle.net plus manually added games,
 with proper poster art, playtime and achievements, and launches them through their own launchers.
 
 ## Principles
@@ -31,13 +31,15 @@ with proper poster art, playtime and achievements, and launches them through the
 | Epic | Epic's login page in a Shelf window | Library service + catalog | Launcher manifests (`*.item`) | `com.epicgames.launcher://` | Epic |
 | GOG | GOG's login page in a Shelf window | `user/data/games` + public catalog | Registry (`GOG.com\Games`) | Runs the exe directly | Shelf's watcher |
 | Manual | — | User adds an `.exe` or shortcut (`.lnk`) | File exists | Runs the exe | Shelf's watcher |
-| Ubisoft / Battle.net / EA | (planned) | | | | |
+| EA | EA's login page in a Shelf window; its cookies (Credential Manager) yield access tokens | GraphQL `ownedGameProducts` + offers (titles, pack art) | Uninstall entries with `__Installerinstallerdata.xml` | `origin2://game/launch` | Shelf's watcher |
+| Ubisoft Connect | Ubisoft's login page; a hand-off script passes the session from local storage; renewed with the remember-me ticket | GraphQL `games(isOwned)` (PC only) | Registry (`Ubisoftauncherinstalls`) | `uplay://launch/` | shelf's watcher |
+| battle.net | blizzard's account page; its cookies are replayed and renewed | `account.battle.net/api/games-and-subs` + classic games | agent `product.db` (product codes) + uninstall entries | `battle.net.exe --exec="launch <code>"` | shelf's watcher |
 
 Only real games are listed: Steam apps are classified through the store API (software, playtests,
 demos and test branches are dropped), Epic/GOG items through their catalogs (DLC/add-ons dropped).
 Catalog lookups are cached (`steam_app`, `catalog_cache`).
 
-The Epic/GOG sign-ins and the Steam family API are unofficial (the same ones Heroic, Legendary and
+The Epic/GOG/EA/Ubisoft/Battle.net sign-ins and the Steam family API are unofficial (the same ones Heroic, Legendary and
 Playnite use) and can change; each store is isolated so one breaking never affects the others.
 
 ## Library
@@ -69,7 +71,6 @@ Right-click → Change cover… browses SteamGridDB or picks a local file.
 
 ## Planned
 
-- Ubisoft Connect / Battle.net / EA (installed detection + launch).
 - Game detail page (hero banner, description, screenshots, achievement list).
 - Choosing a default store per merged game; manual merge/split of cards.
 - Installer / auto-update.

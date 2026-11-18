@@ -5,7 +5,7 @@ import { api, errorMessage } from "../api";
 import { Icon } from "./Icon";
 import { SteamLoginDialog } from "./SteamLoginDialog";
 import { StoreIcon } from "./StoreIcon";
-import type { SteamSettings } from "../types";
+import type { AccountStore, SteamSettings } from "../types";
 
 interface Props {
   syncing: boolean;
@@ -94,6 +94,9 @@ export function SettingsPage({ syncing, onSync }: Props) {
 
       <StoreAccountCard store="epic" />
       <StoreAccountCard store="gog" />
+      <StoreAccountCard store="ea" />
+      <StoreAccountCard store="ubisoft" />
+      <StoreAccountCard store="battlenet" />
 
       <SgdbCard />
 
@@ -212,7 +215,7 @@ function SgdbCard() {
   );
 }
 
-const ACCOUNT_INFO: Record<"epic" | "gog", { name: string; signedOut: string; signedIn: string }> = {
+const ACCOUNT_INFO: Record<AccountStore, { name: string; signedOut: string; signedIn: string }> = {
   epic: {
     name: "Epic Games",
     signedOut:
@@ -225,10 +228,29 @@ const ACCOUNT_INFO: Record<"epic" | "gog", { name: string; signedOut: string; si
       "Sign in to see every game you own on GOG. Installed GOG games are detected either way. GOG's own login page opens in a small window and closes by itself when you're done.",
     signedIn: "Shelf sees every game you own on GOG. Installed games launch directly and their playtime is tracked by Shelf.",
   },
+  ea: {
+    name: "EA",
+    signedOut:
+      "Sign in to see every game you own on the EA app. EA's own login page opens in a small window and closes by itself when you're done.",
+    signedIn: "Shelf sees every game you own on EA. Games launch through the EA app and their playtime is tracked by Shelf.",
+  },
+  ubisoft: {
+    name: "Ubisoft Connect",
+    signedOut:
+      "Sign in to see every game you own on Ubisoft Connect. Installed games are detected either way. Ubisoft's own login page opens in a small window and closes by itself when you're done.",
+    signedIn:
+      "Shelf sees every game you own on Ubisoft Connect. Games launch through Ubisoft Connect and their playtime is tracked by Shelf.",
+  },
+  battlenet: {
+    name: "Battle.net",
+    signedOut:
+      "Sign in to see every game on your Battle.net account. Installed games are detected either way. Blizzard's own login page opens in a small window and closes by itself when you're done.",
+    signedIn: "Shelf sees every game on your Battle.net account. Games launch through Battle.net and their playtime is tracked by Shelf.",
+  },
 };
 
-/** Sign-in card for stores that use their own login page (Epic, GOG). */
-function StoreAccountCard({ store }: { store: "epic" | "gog" }) {
+/** Sign-in card for stores that use their own login page (Epic, GOG, EA, Ubisoft, Battle.net). */
+function StoreAccountCard({ store }: { store: AccountStore }) {
   const [account, setAccount] = useState<string | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);

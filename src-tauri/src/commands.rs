@@ -260,18 +260,21 @@ pub fn steam_sign_out(state: State<AppState>) -> Result<SteamSettings> {
     steam_settings(&state)
 }
 
-// ---------- Epic Games + GOG accounts ----------
+// ---------- Store accounts (Epic, GOG, EA, Ubisoft, Battle.net) ----------
 
-use crate::stores::{epic, gog};
+use crate::stores::{battlenet, ea, epic, gog, ubisoft};
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoreAccounts {
     pub epic: Option<String>,
     pub gog: Option<String>,
+    pub ea: Option<String>,
+    pub ubisoft: Option<String>,
+    pub battlenet: Option<String>,
 }
 
-/// Signed-in Epic/GOG accounts (display name, or "Signed in" when the store didn't give one).
+/// Signed-in store accounts (display name, or "Signed in" when the store didn't give one).
 #[tauri::command]
 pub fn get_store_accounts(state: State<AppState>) -> Result<StoreAccounts> {
     let conn = state.conn();
@@ -281,6 +284,9 @@ pub fn get_store_accounts(state: State<AppState>) -> Result<StoreAccounts> {
     Ok(StoreAccounts {
         epic: name(epic::is_signed_in()?, epic::ACCOUNT_SETTING)?,
         gog: name(gog::is_signed_in()?, gog::USER_SETTING)?,
+        ea: name(ea::is_signed_in()?, ea::ACCOUNT_SETTING)?,
+        ubisoft: name(ubisoft::is_signed_in()?, ubisoft::ACCOUNT_SETTING)?,
+        battlenet: name(battlenet::is_signed_in()?, battlenet::ACCOUNT_SETTING)?,
     })
 }
 
@@ -297,6 +303,18 @@ pub async fn store_sign_in(app: AppHandle, store: String) -> Result<StoreAccount
             gog::sign_in(&app, &state.http).await?;
             library::set_setting(&state.conn(), gog::USER_SETTING, "Signed in")?;
         }
+        "ea" => {
+            let name = ea::sign_in(&app).await?;
+            library::set_setting(&state.conn(), ea::ACCOUNT_SETTING, name.as_deref().unwrap_or("Signed in"))?;
+        }
+        "ubisoft" => {
+            let name = ubisoft::sign_in(&app, &state.http).await?;
+            library::set_setting(&state.conn(), ubisoft::ACCOUNT_SETTING, name.as_deref().unwrap_or("Signed in"))?;
+        }
+        "battlenet" => {
+            battlenet::sign_in(&app).await?;
+            library::set_setting(&state.conn(), battlenet::ACCOUNT_SETTING, "Signed in")?;
+        }
         _ => return Err("Unknown store".into()),
     }
     // Sync in the background and announce it, so a reloaded or closed page can't lose the result.
@@ -305,12 +323,15 @@ pub async fn store_sign_in(app: AppHandle, store: String) -> Result<StoreAccount
     get_store_accounts(state)
 }
 
-/// Signs out; that store's games leave the library on the next sync (installed GOG games stay).
+/// Signs out; that store's games leave the library on the next sync (installed games stay).
 #[tauri::command]
 pub fn store_sign_out(state: State<AppState>, store: String) -> Result<StoreAccounts> {
     match store.as_str() {
         "epic" => epic::sign_out()?,
         "gog" => gog::sign_out()?,
+        "ea" => ea::sign_out()?,
+        "ubisoft" => ubisoft::sign_out()?,
+        "battlenet" => battlenet::sign_out()?,
         _ => return Err("Unknown store".into()),
     }
     get_store_accounts(state)

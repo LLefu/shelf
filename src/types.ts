@@ -114,8 +114,14 @@ export type PollResult =
   | { status: "pending"; challenge_url: string | null }
   | { status: "done"; steam_id: string; account_name: string | null };
 
-/** Signed-in Epic/GOG accounts: a display name, or null when not signed in. */
+/** Signed-in store accounts: a display name, or null when not signed in. */
 export interface StoreAccounts {
   epic: string | null;
   gog: string | null;
+  ea: string | null;
+  ubisoft: string | null;
+  battlenet: string | null;
 }
+
+/** Stores that sign in through their own login page. */
+export type AccountStore = keyof StoreAccounts;

@@ -64,6 +64,17 @@ pub fn launch(app: &AppHandle, game_id: i64, source_id: Option<i64>) -> Result<(
             target.launch_args.as_deref(),
             target.install_path.as_deref(),
         ),
+        // Battle.net launches by product code through its own program.
+        ("battlenet", _, Some(uri)) => {
+            let code = crate::stores::battlenet::code_from_uri(uri);
+            match (crate::stores::battlenet::client_exe(), code) {
+                (Some(exe), Some(code)) => {
+                    Command::new(exe).arg(format!("--exec=launch {code}")).spawn().map_err(|e| format!("Couldn't start Battle.net: {e}"))?;
+                }
+                _ => app.opener().open_url(uri, None::<&str>)?,
+            }
+            Ok(())
+        }
         (_, _, Some(uri)) => {
             // Store launchers (Steam, Epic) start the game themselves; the watcher sees it via its folder.
             app.opener().open_url(uri, None::<&str>)?;
@@ -73,7 +84,7 @@ pub fn launch(app: &AppHandle, game_id: i64, source_id: Option<i64>) -> Result<(
     }
 }
 
-/// Hands installation off to the store's own client (Steam, Epic launcher, GOG Galaxy / website).
+/// Hands installation off to the store's own client (or its download page when that isn't installed).
 /// Steam is preferred when a game is on several stores.
 pub fn install(app: &AppHandle, game_id: i64) -> Result<()> {
     let state = app.state::<AppState>();
@@ -81,8 +92,8 @@ pub fn install(app: &AppHandle, game_id: i64) -> Result<()> {
         .conn()
         .query_row(
             "SELECT store, store_game_id, launch_uri FROM game_source
-             WHERE game_id = ?1 AND variant = 0 AND store IN ('steam', 'epic', 'gog')
-             ORDER BY CASE store WHEN 'steam' THEN 0 WHEN 'gog' THEN 1 ELSE 2 END LIMIT 1",
+             WHERE game_id = ?1 AND variant = 0 AND store != 'manual'
+             ORDER BY CASE store WHEN 'steam' THEN 0 WHEN 'gog' THEN 1 WHEN 'epic' THEN 2 ELSE 3 END LIMIT 1",
             [game_id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -91,7 +102,20 @@ pub fn install(app: &AppHandle, game_id: i64) -> Result<()> {
     let uri = match store.as_str() {
         "steam" => crate::stores::steam::install_uri(&id),
         "epic" => crate::stores::epic::install_uri(launch_uri.as_deref()),
-        _ => crate::stores::gog::install_uri(&id),
+        "gog" => crate::stores::gog::install_uri(&id),
+        "ea" => crate::stores::ea::install_uri(&id),
+        "ubisoft" => crate::stores::ubisoft::install_uri(),
+        "battlenet" => match crate::stores::battlenet::install_uri() {
+            Some(uri) => uri,
+            None => {
+                // Open the Battle.net app; installing happens there.
+                if let Some(exe) = crate::stores::battlenet::client_exe() {
+                    Command::new(exe).spawn().map_err(|e| format!("Couldn't start Battle.net: {e}"))?;
+                }
+                return Ok(());
+            }
+        },
+        _ => return Err("Shelf can't install this game. Install it from its store's launcher.".into()),
     };
     app.opener().open_url(uri, None::<&str>)?;
     Ok(())

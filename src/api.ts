@@ -10,6 +10,7 @@ import type {
   SgdbGame,
   SgdbGrid,
   SteamSettings,
+  AccountStore,
   StoreAccounts,
   SyncReport,
 } from "./types";
@@ -26,8 +27,8 @@ export const api = {
   steamLoginPoll: (clientId: string, requestId: string) => invoke<PollResult>("steam_login_poll", { clientId, requestId }),
   steamSignOut: () => invoke<SteamSettings>("steam_sign_out"),
   getStoreAccounts: () => invoke<StoreAccounts>("get_store_accounts"),
-  storeSignIn: (store: "epic" | "gog") => invoke<StoreAccounts>("store_sign_in", { store }),
-  storeSignOut: (store: "epic" | "gog") => invoke<StoreAccounts>("store_sign_out", { store }),
+  storeSignIn: (store: AccountStore) => invoke<StoreAccounts>("store_sign_in", { store }),
+  storeSignOut: (store: AccountStore) => invoke<StoreAccounts>("store_sign_out", { store }),
   installGame: (gameId: number) => invoke<void>("install_game", { gameId }),
   getSgdbSettings: () => invoke<boolean>("get_sgdb_settings"),
   saveSgdbKey: (apiKey: string) => invoke<boolean>("save_sgdb_key", { apiKey }),

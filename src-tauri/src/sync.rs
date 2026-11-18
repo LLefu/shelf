@@ -3,7 +3,7 @@
 use crate::db::now;
 use crate::error::{Error, Result};
 use crate::models::SyncReport;
-use crate::stores::{epic, gog, sgdb, steam, steam_web};
+use crate::stores::{battlenet, ea, epic, gog, sgdb, steam, steam_web, ubisoft};
 use crate::{library, secrets, AppState};
 use futures_util::StreamExt;
 use rusqlite::params;
@@ -37,8 +37,15 @@ pub async fn sync_all(app: &AppHandle) -> Result<SyncReport> {
         Err(e) => report.errors.push(format!("Steam: {e}")),
     }
 
-    // Epic and GOG after Steam, so their copies of games you have on Steam merge into those cards.
-    for (name, result) in [("Epic Games", sync_epic(&state).await), ("GOG", sync_gog(&state).await)] {
+    // The other stores after Steam, so their copies of games you have on Steam merge into those cards.
+    let others = [
+        ("Epic Games", sync_epic(&state).await),
+        ("GOG", sync_gog(&state).await),
+        ("EA", sync_ea(&state).await),
+        ("Ubisoft Connect", sync_ubisoft(&state).await),
+        ("Battle.net", sync_battlenet(&state).await),
+    ];
+    for (name, result) in others {
         match result {
             Ok((added, updated)) => {
                 report.added += added;
@@ -201,6 +208,32 @@ async fn sync_epic(state: &AppState) -> Result<(usize, usize)> {
     let installed = tauri::async_runtime::spawn_blocking(epic::installed).await.map_err(|e| Error(e.to_string()))?;
     let entries = classify_entries(epic::entries(&owned, &lib.playtime, installed));
     library::apply_store(&mut state.conn(), "epic", &entries, &state.covers_dir)
+}
+
+/// EA: owned games (only when signed in), marked installed when found on disk. Unchanged on errors.
+async fn sync_ea(state: &AppState) -> Result<(usize, usize)> {
+    let Some(owned) = ea::owned_games().await? else {
+        return library::apply_store(&mut state.conn(), "ea", &[], &state.covers_dir);
+    };
+    let installed = tauri::async_runtime::spawn_blocking(ea::installed).await.map_err(|e| Error(e.to_string()))?;
+    let entries = classify_entries(ea::entries(&owned, installed));
+    library::apply_store(&mut state.conn(), "ea", &entries, &state.covers_dir)
+}
+
+/// Ubisoft Connect: owned games (when signed in) + installed games. Unchanged on errors.
+async fn sync_ubisoft(state: &AppState) -> Result<(usize, usize)> {
+    let installed = tauri::async_runtime::spawn_blocking(ubisoft::installed).await.map_err(|e| Error(e.to_string()))?;
+    let owned = ubisoft::owned_games(&state.http).await?.unwrap_or_default();
+    let entries = classify_entries(ubisoft::entries(&owned, installed));
+    library::apply_store(&mut state.conn(), "ubisoft", &entries, &state.covers_dir)
+}
+
+/// Battle.net: games on the account (when signed in) + installed games. Unchanged on errors.
+async fn sync_battlenet(state: &AppState) -> Result<(usize, usize)> {
+    let installed = tauri::async_runtime::spawn_blocking(battlenet::installed).await.map_err(|e| Error(e.to_string()))?;
+    let owned = battlenet::owned_games().await?.unwrap_or_default();
+    let entries = classify_entries(battlenet::entries(&owned, installed));
+    library::apply_store(&mut state.conn(), "battlenet", &entries, &state.covers_dir)
 }
 
 /// Borrowed games with your own playtime, or `None` when not signed in / not in a family.

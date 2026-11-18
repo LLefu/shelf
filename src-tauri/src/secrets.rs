@@ -95,6 +95,10 @@ pub const EPIC_ACCESS_TOKEN: &str = "epic_access_token";
 pub const EPIC_REFRESH_TOKEN: &str = "epic_refresh_token";
 pub const GOG_ACCESS_TOKEN: &str = "gog_access_token";
 pub const GOG_REFRESH_TOKEN: &str = "gog_refresh_token";
+/// Cookie-based store sessions (JSON: url -> cookie header) and the Ubisoft session tickets.
+pub const EA_SESSION: &str = "ea_session";
+pub const BATTLENET_SESSION: &str = "battlenet_session";
+pub const UBISOFT_SESSION: &str = "ubisoft_session";
 
 /// Credential Manager blobs are capped at 2560 bytes; longer values are split into numbered parts.
 const CHUNK: usize = 2000;

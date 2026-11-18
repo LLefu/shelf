@@ -1,9 +1,13 @@
+pub mod battlenet;
+pub mod ea;
 pub mod epic;
 pub mod gog;
 pub mod login_window;
 pub mod sgdb;
 pub mod steam;
 pub mod steam_web;
+pub mod ubisoft;
+pub mod web_session;
 
 /// How an installed store game is run directly (DRM-free stores like GOG) and where it lives.
 #[derive(Debug, Clone)]
@@ -29,6 +33,47 @@ pub struct StoreEntry {
     pub art_url: Option<String>,
     /// For a test build: the normalized title of the main game it belongs to.
     pub variant_of: Option<String>,
+}
+
+/// One program from Windows' "Apps & features" list (the registry uninstall entries).
+#[derive(Debug, Clone)]
+pub struct UninstallEntry {
+    /// The entry's registry key name.
+    pub key: String,
+    pub display_name: String,
+    /// Existing folder, if the entry names one.
+    pub install_location: Option<String>,
+    pub uninstall_string: Option<String>,
+}
+
+/// All uninstall entries (machine-wide 64/32-bit and per-user) that have a display name.
+pub fn uninstall_entries() -> Vec<UninstallEntry> {
+    #[cfg(windows)]
+    {
+        use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+        use winreg::RegKey;
+        let roots = [
+            (HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+            (HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+            (HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+        ];
+        let mut out = Vec::new();
+        for (hive, path) in roots {
+            let Ok(list) = RegKey::predef(hive).open_subkey(path) else { continue };
+            for k in list.enum_keys().flatten() {
+                let Ok(key) = list.open_subkey(&k) else { continue };
+                let get = |n: &str| key.get_value::<String, _>(n).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+                let Some(display_name) = get("DisplayName") else { continue };
+                let install_location = get("InstallLocation")
+                    .map(|p| p.trim_matches('"').trim_end_matches(['\\', '/']).to_string())
+                    .filter(|p| std::path::Path::new(p).is_dir());
+                out.push(UninstallEntry { key: k, display_name, install_location, uninstall_string: get("UninstallString") });
+            }
+        }
+        out
+    }
+    #[cfg(not(windows))]
+    Vec::new()
 }
 
 /// What a store item is, for the library.
