@@ -73,3 +73,21 @@ export interface Achievements {
   unlocked: number;
   total: number;
 }
+
+export interface SgdbGame {
+  id: number;
+  name: string;
+  releaseDate: number | null;
+  verified: boolean;
+}
+
+export interface SgdbGrid {
+  id: number;
+  url: string;
+  thumb: string;
+  width: number;
+  height: number;
+  style: string;
+  score: number;
+  author: { name: string } | null;
+}

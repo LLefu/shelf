@@ -89,6 +89,7 @@ mod imp {
 }
 
 pub const STEAM_API_KEY: &str = "steam_api_key";
+pub const SGDB_API_KEY: &str = "sgdb_api_key";
 
 pub fn get(name: &str) -> Result<Option<String>> {
     imp::get(name)

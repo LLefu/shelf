@@ -1,6 +1,6 @@
 use crate::error::Result;
 use crate::models::*;
-use crate::stores::steam;
+use crate::stores::{sgdb, steam};
 use crate::{launcher, library, secrets, AppState};
 use std::collections::HashMap;
 use tauri::{AppHandle, Manager, State};
@@ -59,6 +59,84 @@ pub fn disconnect_steam(state: State<AppState>) -> Result<SteamSettings> {
     secrets::delete(secrets::STEAM_API_KEY)?;
     library::delete_setting(&state.conn(), crate::sync::STEAM_ID_SETTING)?;
     steam_settings(&state)
+}
+
+// ---------- SteamGridDB ----------
+
+fn sgdb_key() -> Result<String> {
+    secrets::get(secrets::SGDB_API_KEY)?.ok_or_else(|| "Add a SteamGridDB API key in Settings first".into())
+}
+
+#[tauri::command]
+pub fn get_sgdb_settings() -> Result<bool> {
+    Ok(secrets::get(secrets::SGDB_API_KEY)?.is_some())
+}
+
+/// Validates and stores the key, then retries art for every game that has none.
+#[tauri::command]
+pub async fn save_sgdb_key(app: AppHandle, api_key: String) -> Result<bool> {
+    let key = api_key.trim().to_string();
+    if key.len() != 32 || !key.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("That doesn't look like a SteamGridDB API key (it should be 32 letters and digits)".into());
+    }
+    let state = app.state::<AppState>();
+    sgdb::validate_key(&state.http, &key).await?;
+    secrets::set(secrets::SGDB_API_KEY, &key)?;
+    state.conn().execute("UPDATE game SET art_checked_at = NULL WHERE art_file IS NULL", [])?;
+    crate::sync::spawn_art_fetch(app.clone());
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn disconnect_sgdb() -> Result<bool> {
+    secrets::delete(secrets::SGDB_API_KEY)?;
+    Ok(false)
+}
+
+/// The SteamGridDB entry for a library game (via its Steam app id, else exact title match).
+#[tauri::command]
+pub async fn sgdb_find_game(app: AppHandle, game_id: i64) -> Result<Option<sgdb::SgdbGame>> {
+    let key = sgdb_key()?;
+    let state = app.state::<AppState>();
+    let (title, appid): (String, Option<String>) = state.conn().query_row(
+        "SELECT g.title, (SELECT store_game_id FROM game_source WHERE game_id = g.id AND store = 'steam' LIMIT 1)
+         FROM game g WHERE g.id = ?1",
+        [game_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    sgdb::find_game(&state.http, &key, appid.as_deref(), &title).await
+}
+
+#[tauri::command]
+pub async fn sgdb_search(app: AppHandle, query: String) -> Result<Vec<sgdb::SgdbGame>> {
+    let key = sgdb_key()?;
+    sgdb::search(&app.state::<AppState>().http, &key, &query).await
+}
+
+#[tauri::command]
+pub async fn sgdb_grids(app: AppHandle, sgdb_game_id: u64) -> Result<Vec<sgdb::Grid>> {
+    let key = sgdb_key()?;
+    sgdb::portrait_grids(&app.state::<AppState>().http, &key, sgdb_game_id).await
+}
+
+/// Downloads a SteamGridDB image and makes it the game's custom cover.
+#[tauri::command]
+pub async fn set_cover_from_url(app: AppHandle, game_id: i64, url: String) -> Result<()> {
+    if !url.starts_with(sgdb::CDN_PREFIX) {
+        return Err("Covers can only be downloaded from SteamGridDB".into());
+    }
+    let state = app.state::<AppState>();
+    let resp = state.http.get(&url).send().await.map_err(|e| crate::error::Error(format!("Download failed: {e}")))?;
+    if !resp.status().is_success() {
+        return Err(format!("Download failed: HTTP {}", resp.status().as_u16()).into());
+    }
+    let bytes = resp.bytes().await.map_err(|e| crate::error::Error(format!("Download failed: {e}")))?;
+    // Stage the file, then reuse the normal custom-cover path (which copies it under a fresh name).
+    let tmp = state.covers_dir.join(format!("download-{game_id}.{}", crate::sync::image_ext(&url)));
+    std::fs::write(&tmp, &bytes)?;
+    let result = library::set_cover(&state.conn(), &state.covers_dir, game_id, Some(&tmp.to_string_lossy()));
+    let _ = std::fs::remove_file(&tmp);
+    result
 }
 
 #[tauri::command]

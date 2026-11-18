@@ -2,6 +2,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
 import { api, errorMessage } from "../api";
+import { Icon } from "./Icon";
 import { StoreIcon } from "./StoreIcon";
 import type { SteamSettings } from "../types";
 
@@ -137,6 +138,8 @@ export function SettingsPage({ syncing, onSync }: Props) {
         </form>
       </section>
 
+      <SgdbCard />
+
       <section className="card">
         <header className="card-head">
           <div>
@@ -151,5 +154,94 @@ export function SettingsPage({ syncing, onSync }: Props) {
         </div>
       </section>
     </div>
+  );
+}
+
+/** SteamGridDB key: fills in missing posters and powers "Change cover…". */
+function SgdbCard() {
+  const [hasKey, setHasKey] = useState<boolean | null>(null);
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    api.getSgdbSettings().then(setHasKey).catch((e) => setStatus({ ok: false, text: errorMessage(e) }));
+  }, []);
+
+  const save = async () => {
+    setBusy(true);
+    setStatus(null);
+    try {
+      setHasKey(await api.saveSgdbKey(key));
+      setKey("");
+      setStatus({ ok: true, text: "Saved. Missing posters are being fetched in the background." });
+    } catch (e) {
+      setStatus({ ok: false, text: errorMessage(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    try {
+      setHasKey(await api.disconnectSgdb());
+      setStatus({ ok: true, text: "Key removed." });
+    } catch (e) {
+      setStatus({ ok: false, text: errorMessage(e) });
+    }
+  };
+
+  return (
+    <section className="card">
+      <header className="card-head">
+        <span className="card-icon">
+          <Icon name="grid" size={18} />
+        </span>
+        <div>
+          <h2>SteamGridDB</h2>
+          <p className="muted">{hasKey ? "Key saved" : "Not set up"} · community artwork</p>
+        </div>
+      </header>
+      <p className="muted small">
+        Fills in posters Steam doesn't have, and lets you pick a different cover for any game (right-click → Change cover…).
+      </p>
+      <form
+        className="dialog-fields"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save();
+        }}
+      >
+        <label>
+          API key
+          <input
+            type="password"
+            value={key}
+            onChange={(e) => setKey(e.target.value)}
+            placeholder={hasKey ? "Saved. Enter a new key to replace it" : "32-character key"}
+            autoComplete="off"
+            spellCheck={false}
+          />
+          <span className="hint">
+            Free at{" "}
+            <a href="#" onClick={(e) => (e.preventDefault(), openUrl("https://www.steamgriddb.com/profile/preferences/api"))}>
+              steamgriddb.com → Preferences → API
+            </a>
+            . Stored in Windows Credential Manager.
+          </span>
+        </label>
+        {status && <p className={status.ok ? "ok" : "error"}>{status.text}</p>}
+        <div className="row end">
+          {hasKey && (
+            <button type="button" className="btn ghost danger" onClick={remove} disabled={busy}>
+              Remove key
+            </button>
+          )}
+          <button type="submit" className="btn primary" disabled={busy || !key.trim()}>
+            {busy ? "Checking…" : "Save"}
+          </button>
+        </div>
+      </form>
+    </section>
   );
 }

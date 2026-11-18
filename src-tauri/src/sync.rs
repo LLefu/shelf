@@ -3,7 +3,7 @@
 use crate::db::now;
 use crate::error::{Error, Result};
 use crate::models::SyncReport;
-use crate::stores::steam;
+use crate::stores::{sgdb, steam};
 use crate::{library, secrets, AppState};
 use futures_util::StreamExt;
 use rusqlite::params;
@@ -201,7 +201,7 @@ pub fn spawn_art_fetch(app: AppHandle) {
 
 /// What to look up art for: a Steam game by app id, or any other game by title.
 enum ArtJob {
-    Steam { game_id: i64, appid: String },
+    Steam { game_id: i64, appid: String, title: String },
     ByTitle { game_id: i64, title: String },
 }
 
@@ -212,12 +212,12 @@ async fn fetch_missing_art(app: &AppHandle) -> Result<()> {
         let cutoff = now() - ART_RETRY_SECS;
         let mut jobs: Vec<ArtJob> = conn
             .prepare(
-                "SELECT g.id, s.store_game_id FROM game g JOIN game_source s ON s.game_id = g.id
+                "SELECT g.id, s.store_game_id, g.title FROM game g JOIN game_source s ON s.game_id = g.id
                  WHERE s.store = 'steam' AND g.art_file IS NULL
                    AND (g.art_checked_at IS NULL OR g.art_checked_at < ?1)
                  GROUP BY g.id",
             )?
-            .query_map([cutoff], |r| Ok(ArtJob::Steam { game_id: r.get(0)?, appid: r.get(1)? }))?
+            .query_map([cutoff], |r| Ok(ArtJob::Steam { game_id: r.get(0)?, appid: r.get(1)?, title: r.get(2)? }))?
             .collect::<rusqlite::Result<_>>()?;
         let by_title: Vec<ArtJob> = conn
             .prepare(
@@ -237,28 +237,47 @@ async fn fetch_missing_art(app: &AppHandle) -> Result<()> {
     let covers = state.covers_dir.clone();
     let client = state.http.clone();
     let root = steam::steam_root();
+    let sgdb_key = secrets::get(secrets::SGDB_API_KEY).ok().flatten();
     let mut done = 0;
     let mut results = futures_util::stream::iter(jobs)
         .map(|job| {
-            let (client, covers, root) = (client.clone(), covers.clone(), root.clone());
+            let (client, covers, root, sgdb_key) = (client.clone(), covers.clone(), root.clone(), sgdb_key.clone());
             async move {
-                let (game_id, appid, file) = match job {
-                    ArtJob::Steam { game_id, appid } => (game_id, Some(appid.clone()), format!("steam-{appid}.jpg")),
+                let (game_id, title, appid) = match job {
+                    ArtJob::Steam { game_id, appid, title } => (game_id, title, Some(appid)),
                     ArtJob::ByTitle { game_id, title } => {
                         let appid = steam::find_app_by_title(&client, &title).await.map(|id| id.to_string());
-                        (game_id, appid.clone(), format!("game-{game_id}-{}.jpg", appid.unwrap_or_default()))
+                        (game_id, title, appid)
                     }
                 };
-                let Some(appid) = appid else { return (game_id, None) };
-                let dest = covers.join(&file);
-                // Art Steam already has on disk first, then its CDN.
-                let local = root.as_deref().and_then(|r| steam::local_portrait(r, &appid));
-                let ok = match local {
-                    Some(src) => std::fs::copy(&src, &dest).is_ok(),
-                    None => false,
-                } || download_first(&client, &steam::portrait_urls(&appid), &dest).await
-                    || download_first(&client, &steam::store_portrait_urls(&client, &appid).await, &dest).await;
-                (game_id, ok.then_some(file))
+                // 1. Steam: art already on disk, then its CDN, then the store API's exact asset paths.
+                if let Some(appid) = &appid {
+                    let file = format!("steam-{appid}-{game_id}.jpg");
+                    let dest = covers.join(&file);
+                    let local = root.as_deref().and_then(|r| steam::local_portrait(r, appid));
+                    let ok = match local {
+                        Some(src) => std::fs::copy(&src, &dest).is_ok(),
+                        None => false,
+                    } || download_first(&client, &steam::portrait_urls(appid), &dest).await
+                        || download_first(&client, &steam::store_portrait_urls(&client, appid).await, &dest).await;
+                    if ok {
+                        return (game_id, Some(file));
+                    }
+                }
+                // 2. SteamGridDB, if the user added a key.
+                if let Some(key) = &sgdb_key {
+                    if let Ok(Some(g)) = sgdb::find_game(&client, key, appid.as_deref(), &title).await {
+                        if let Ok(grids) = sgdb::portrait_grids(&client, key, g.id).await {
+                            if let Some(grid) = grids.first() {
+                                let file = format!("sgdb-{}-{game_id}.{}", grid.id, image_ext(&grid.url));
+                                if download_first(&client, std::slice::from_ref(&grid.url), &covers.join(&file)).await {
+                                    return (game_id, Some(file));
+                                }
+                            }
+                        }
+                    }
+                }
+                (game_id, None)
             }
         })
         .buffer_unordered(ART_DOWNLOAD_CONCURRENCY);
@@ -298,4 +317,10 @@ async fn download_first(client: &reqwest::Client, urls: &[String], dest: &Path) 
         }
     }
     false
+}
+
+/// File extension for a downloaded image URL (defaults to jpg).
+pub fn image_ext(url: &str) -> &'static str {
+    let path = url.split('?').next().unwrap_or(url).to_ascii_lowercase();
+    ["png", "webp", "jpeg", "gif"].into_iter().find(|e| path.ends_with(&format!(".{e}"))).unwrap_or("jpg")
 }

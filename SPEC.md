@@ -78,7 +78,7 @@ integration is isolated so one breaking never affects the others.
 
 1. ✅ Scaffold, database, poster-grid UI, manual `.exe` games, collections, playtime tracking.
 2. ✅ Steam (owned games, install detection, launch, install via Steam, store art).
-3. Artwork pipeline (SteamGridDB, cache, cover picker).
+3. ✅ Artwork pipeline (SteamGridDB, cache, cover picker).
 4. Epic + GOG logins.
 5. Ubisoft / Battle.net / EA detection.
 6. Duplicate merging across stores, polish.

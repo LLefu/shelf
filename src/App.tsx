@@ -8,6 +8,7 @@ import { GameDialog } from "./components/GameDialog";
 import { GameTile } from "./components/GameTile";
 import { Icon } from "./components/Icon";
 import { PromptDialog } from "./components/PromptDialog";
+import { CoverPicker } from "./components/CoverPicker";
 import { SettingsPage } from "./components/SettingsPage";
 import { Sidebar } from "./components/Sidebar";
 import { ADDABLE_RE, targetFromFile, type LaunchTarget } from "./launchTarget";
@@ -39,6 +40,7 @@ export default function App() {
   const [menu, setMenu] = useState<MenuState>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<Collection | null>(null);
+  const [coverFor, setCoverFor] = useState<Game | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [steam, setSteam] = useState<SteamSettings | null>(null);
   const syncChain = useRef<Promise<void>>(Promise.resolve());
@@ -259,6 +261,7 @@ export default function App() {
       items.push(
         { type: "separator" },
         { type: "item", label: game.favorite ? "Remove from favorites" : "Add to favorites", onClick: () => toggleFavorite(game) },
+        { type: "item", label: "Change cover…", onClick: () => setCoverFor(game) },
         { type: "item", label: "Edit…", onClick: () => setDialog({ game }) },
       );
       if (collections.length) {
@@ -449,6 +452,17 @@ export default function App() {
       {menu && <ContextMenu {...menu} onClose={closeMenu} />}
       {dialog && (
         <GameDialog game={dialog.game} initial={dialog.initial} onClose={() => setDialog(null)} onSaved={() => refresh().catch(showError)} />
+      )}
+      {coverFor && (
+        <CoverPicker
+          game={coverFor}
+          onClose={() => setCoverFor(null)}
+          onChanged={() => refresh().catch(showError)}
+          onOpenSettings={() => {
+            setCoverFor(null);
+            setView({ kind: "settings" });
+          }}
+        />
       )}
       {renaming && (
         <PromptDialog

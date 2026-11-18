@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Collection, Game, GamePatch, ManualGameInput, SteamSettings, SyncReport } from "./types";
+import type { Collection, Game, GamePatch, ManualGameInput, SgdbGame, SgdbGrid, SteamSettings, SyncReport } from "./types";
 
 export const api = {
   listGames: () => invoke<Game[]>("list_games"),
@@ -9,6 +9,13 @@ export const api = {
     invoke<SteamSettings>("save_steam_settings", { apiKey, steamId }),
   disconnectSteam: () => invoke<SteamSettings>("disconnect_steam"),
   installGame: (gameId: number) => invoke<void>("install_game", { gameId }),
+  getSgdbSettings: () => invoke<boolean>("get_sgdb_settings"),
+  saveSgdbKey: (apiKey: string) => invoke<boolean>("save_sgdb_key", { apiKey }),
+  disconnectSgdb: () => invoke<boolean>("disconnect_sgdb"),
+  sgdbFindGame: (gameId: number) => invoke<SgdbGame | null>("sgdb_find_game", { gameId }),
+  sgdbSearch: (query: string) => invoke<SgdbGame[]>("sgdb_search", { query }),
+  sgdbGrids: (sgdbGameId: number) => invoke<SgdbGrid[]>("sgdb_grids", { sgdbGameId }),
+  setCoverFromUrl: (gameId: number, url: string) => invoke<void>("set_cover_from_url", { gameId, url }),
   addManualGame: (input: ManualGameInput, coverPath: string | null) =>
     invoke<number>("add_manual_game", { input, coverPath }),
   updateManualSource: (sourceId: number, input: ManualGameInput) =>
