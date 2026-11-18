@@ -266,13 +266,14 @@ pub fn local_portrait(root: &Path, appid: &str) -> Option<PathBuf> {
 pub const APP_TYPE_GAME: i64 = 0;
 
 /// Names that mark test builds, servers and other non-games even when Steam calls them a game.
-fn looks_like_non_game(name: &str) -> bool {
+pub fn looks_like_non_game(name: &str) -> bool {
     let n = normalize_title(name);
     let words: Vec<&str> = n.split(' ').collect();
     let has = |w: &str| words.contains(&w);
     has("demo")
         || has("playtest")
         || has("staging")
+        || has("experimental")
         || has("unstable")
         || has("sdk")
         || has("soundtrack")
@@ -438,6 +439,7 @@ mod tests {
         assert!(is_game(12345, "Some Delisted Classic", Some(None)));
         assert!(is_game(4000, "Garry's Mod", None));
         assert!(is_game(1, "Beta Decay Adventures", Some(Some(0))));
+        assert!(!is_game(2, "Satisfactory Experimental", Some(Some(0))));
     }
 
     #[test]

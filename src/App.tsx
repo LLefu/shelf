@@ -102,6 +102,10 @@ export default function App() {
     const unlisten = [
       // Fired as cover art arrives in the background.
       listen("library-updated", () => refresh().catch(() => {})),
+      // Background syncs (e.g. after signing in to a store) report their problems here.
+      listen<string[]>("sync-finished", (e) => {
+        if (e.payload.length) setToast(e.payload.join("\n"));
+      }),
       listen<number>("game-started", (e) => setRunning((r) => new Set(r).add(e.payload))),
       listen<number>("game-stopped", (e) => {
         setRunning((r) => {

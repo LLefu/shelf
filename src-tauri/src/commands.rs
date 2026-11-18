@@ -3,7 +3,7 @@ use crate::models::*;
 use crate::stores::{sgdb, steam};
 use crate::{launcher, library, secrets, AppState};
 use std::collections::HashMap;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 #[tauri::command]
 pub fn list_games(state: State<AppState>) -> Result<Vec<Game>> {
@@ -299,6 +299,9 @@ pub async fn store_sign_in(app: AppHandle, store: String) -> Result<StoreAccount
         }
         _ => return Err("Unknown store".into()),
     }
+    // Sync in the background and announce it, so a reloaded or closed page can't lose the result.
+    let _ = app.emit("accounts-changed", ());
+    crate::sync::spawn_sync(app.clone());
     get_store_accounts(state)
 }
 

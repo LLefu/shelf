@@ -1,5 +1,6 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { useCallback, useEffect, useState } from "react";
 import { api, errorMessage } from "../api";
 import { Icon } from "./Icon";
 import { SteamLoginDialog } from "./SteamLoginDialog";
@@ -91,8 +92,8 @@ export function SettingsPage({ syncing, onSync }: Props) {
         {status && <p className={status.ok ? "ok" : "error"}>{status.text}</p>}
       </section>
 
-      <StoreAccountCard store="epic" onSync={onSync} />
-      <StoreAccountCard store="gog" onSync={onSync} />
+      <StoreAccountCard store="epic" />
+      <StoreAccountCard store="gog" />
 
       <SgdbCard />
 
@@ -227,18 +228,35 @@ const ACCOUNT_INFO: Record<"epic" | "gog", { name: string; signedOut: string; si
 };
 
 /** Sign-in card for stores that use their own login page (Epic, GOG). */
-function StoreAccountCard({ store, onSync }: { store: "epic" | "gog"; onSync: () => Promise<void> }) {
+function StoreAccountCard({ store }: { store: "epic" | "gog" }) {
   const [account, setAccount] = useState<string | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const info = ACCOUNT_INFO[store];
 
+  const refreshAccount = useCallback(
+    () =>
+      api
+        .getStoreAccounts()
+        .then((a) => {
+          setAccount(a[store]);
+          return a[store];
+        })
+        .catch((e) => {
+          setStatus({ ok: false, text: errorMessage(e) });
+          return null;
+        }),
+    [store],
+  );
+
   useEffect(() => {
-    api
-      .getStoreAccounts()
-      .then((a) => setAccount(a[store]))
-      .catch((e) => setStatus({ ok: false, text: errorMessage(e) }));
-  }, [store]);
+    refreshAccount();
+    // The backend announces sign-ins itself, so the card updates even if this page was reloaded.
+    const unlisten = listen("accounts-changed", () => refreshAccount());
+    return () => {
+      unlisten.then((f) => f());
+    };
+  }, [refreshAccount]);
 
   const signIn = async () => {
     setBusy(true);
@@ -246,11 +264,15 @@ function StoreAccountCard({ store, onSync }: { store: "epic" | "gog"; onSync: ()
     try {
       const a = await api.storeSignIn(store);
       setAccount(a[store]);
-      setStatus({ ok: true, text: "Signed in. Syncing…" });
-      await onSync();
-      setStatus({ ok: true, text: "Signed in and synced." });
+      setStatus({ ok: true, text: "Signed in. Your games are being added in the background." });
     } catch (e) {
-      setStatus({ ok: false, text: errorMessage(e) });
+      // The sign-in may still have gone through (e.g. the page lost its connection meanwhile).
+      const now = await refreshAccount();
+      setStatus(
+        now
+          ? { ok: true, text: "Signed in. Your games are being added in the background." }
+          : { ok: false, text: errorMessage(e) },
+      );
     } finally {
       setBusy(false);
     }

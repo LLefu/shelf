@@ -332,3 +332,21 @@ mod tests {
         assert!(!parse_catalog_item(&dlc).1);
     }
 }
+
+#[cfg(test)]
+mod live {
+    /// Needs a signed-in Shelf: `cargo test epic_library_live -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn epic_library_live() {
+        tauri::async_runtime::block_on(async {
+            let c = reqwest::Client::new();
+            let lib = super::library(&c).await.unwrap().expect("not signed in");
+            println!("{} library records, playtime for {} apps", lib.records.len(), lib.playtime.len());
+            for r in lib.records.iter().take(6) {
+                println!("  {} -> {:?}", r.app_name, super::catalog_info(&c, &lib, r).await.map(|i| i.map(|(t, g, a)| (t, g, a.is_some()))));
+            }
+            println!("installed: {}", super::installed().len());
+        });
+    }
+}

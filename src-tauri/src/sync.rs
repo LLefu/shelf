@@ -20,9 +20,8 @@ const ART_DOWNLOAD_CONCURRENCY: usize = 6;
 /// Refreshes every store. A failing store is reported in `errors` and doesn't stop the others.
 pub async fn sync_all(app: &AppHandle) -> Result<SyncReport> {
     let state = app.state::<AppState>();
-    let Ok(_guard) = state.sync_lock.try_lock() else {
-        return Err("A sync is already running".into());
-    };
+    // One sync at a time; a second request waits for the running one and then syncs again.
+    let _guard = state.sync_lock.lock().await;
     let mut report = SyncReport::default();
 
     report.updated += library::sync_manual(&state.conn())?;
@@ -154,7 +153,7 @@ async fn sync_gog(state: &AppState) -> Result<(usize, usize)> {
         .iter()
         .filter_map(|id| {
             let (title, is_game, art) = cache.get(&id.to_string())?;
-            if !*is_game {
+            if !*is_game || title.as_deref().is_some_and(steam::looks_like_non_game) {
                 return None;
             }
             Some((id.to_string(), title.clone()?, art.clone()))
@@ -193,7 +192,7 @@ async fn sync_epic(state: &AppState) -> Result<(usize, usize)> {
         .filter(|r| seen.insert(r.app_name.clone()))
         .filter_map(|r| {
             let (title, is_game, art) = cache.get(&r.catalog_item_id)?;
-            if !*is_game {
+            if !*is_game || title.as_deref().is_some_and(steam::looks_like_non_game) {
                 return None;
             }
             Some((r.clone(), title.clone()?, art.clone()))
@@ -472,4 +471,18 @@ async fn download_first(client: &reqwest::Client, urls: &[String], dest: &Path) 
 pub fn image_ext(url: &str) -> &'static str {
     let path = url.split('?').next().unwrap_or(url).to_ascii_lowercase();
     ["png", "webp", "jpeg", "gif"].into_iter().find(|e| path.ends_with(&format!(".{e}"))).unwrap_or("jpg")
+}
+
+/// Runs a full sync in the background (e.g. right after signing in to a store) and tells the
+/// window when it's done, so the result never depends on the page that started it.
+pub fn spawn_sync(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let report = sync_all(&app).await;
+        let errors: Vec<String> = match report {
+            Ok(r) => r.errors,
+            Err(e) => vec![e.to_string()],
+        };
+        let _ = app.emit("sync-finished", errors);
+        let _ = app.emit("library-updated", ());
+    });
 }

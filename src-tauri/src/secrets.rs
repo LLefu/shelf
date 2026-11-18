@@ -136,12 +136,17 @@ pub fn set(name: &str, value: &str) -> Result<()> {
 }
 
 pub fn delete(name: &str) -> Result<()> {
-    if let Some(n) = imp::get(name)?.and_then(|v| v.strip_prefix(CHUNK_MARKER).and_then(|n| n.parse::<usize>().ok())) {
-        for i in 0..n {
-            imp::delete(&format!("{name}#{i}"))?;
+    imp::delete(name)?;
+    // Remove every numbered part, not just as many as the marker said: a write interrupted halfway
+    // must not leave parts behind.
+    for i in 0..64 {
+        let part = format!("{name}#{i}");
+        if imp::get(&part)?.is_none() {
+            break;
         }
+        imp::delete(&part)?;
     }
-    imp::delete(name)
+    Ok(())
 }
 
 #[cfg(all(test, windows))]
@@ -166,7 +171,9 @@ mod tests {
         assert_eq!(super::get(&name).unwrap().as_deref(), Some("short"));
         super::delete(&name).unwrap();
         assert_eq!(super::get(&name).unwrap(), None);
-        assert_eq!(super::imp::get(&format!("{name}#0")).unwrap(), None, "parts cleaned up");
+        for i in 0..4 {
+            assert_eq!(super::imp::get(&format!("{name}#{i}")).unwrap(), None, "part {i} cleaned up");
+        }
     }
 
     #[test]
