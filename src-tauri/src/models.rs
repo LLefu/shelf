@@ -7,7 +7,6 @@ pub struct Game {
     pub title: String,
     pub sort_title: String,
     pub favorite: bool,
-    pub hidden: bool,
     /// Absolute path of the cover to show: the custom cover if set, else store art.
     pub cover_path: Option<String>,
     pub has_custom_cover: bool,
@@ -16,6 +15,8 @@ pub struct Game {
     pub installed: bool,
     pub playtime_minutes: i64,
     pub last_played: Option<i64>,
+    /// Achievement progress (from the Steam copy), if the game has achievements.
+    pub achievements: Option<Achievements>,
     pub sources: Vec<Source>,
     pub collection_ids: Vec<i64>,
 }
@@ -32,6 +33,7 @@ pub struct Source {
     pub launch_args: Option<String>,
     pub playtime_minutes: i64,
     pub last_played: Option<i64>,
+    pub achievements: Option<Achievements>,
 }
 
 #[derive(Debug, Serialize)]
@@ -58,7 +60,6 @@ pub struct ManualGameInput {
 pub struct GamePatch {
     pub title: Option<String>,
     pub favorite: Option<bool>,
-    pub hidden: Option<bool>,
     pub default_source_id: Option<i64>,
 }
 
@@ -83,4 +84,11 @@ pub struct SteamSettings {
 /// Stores whose own playtime figure we trust over Shelf's tracked sessions.
 pub fn store_reports_playtime(store: &str) -> bool {
     matches!(store, "steam" | "gog")
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Achievements {
+    pub unlocked: i64,
+    pub total: i64,
 }

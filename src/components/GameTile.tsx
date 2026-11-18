@@ -1,6 +1,7 @@
 import { memo } from "react";
 import { canInstall, formatPlaytime } from "../stores";
 import type { Game } from "../types";
+import { AchievementRing } from "./AchievementRing";
 import { Cover } from "./Cover";
 import { Icon } from "./Icon";
 import { StoreIcon } from "./StoreIcon";
@@ -31,17 +32,19 @@ export const GameTile = memo(function GameTile({ game, running, onLaunch, onTogg
         <div className="badges">
           {stores.map((s) => (
             <span key={s} className="badge">
-              <StoreIcon store={s} size={13} />
+              <StoreIcon store={s} size={16} />
             </span>
           ))}
         </div>
+
+        {game.achievements && <AchievementRing achievements={game.achievements} />}
 
         <button
           className={`fav${game.favorite ? " on" : ""}`}
           onClick={() => onToggleFavorite(game)}
           title={game.favorite ? "Remove from favorites" : "Add to favorites"}
         >
-          <Icon name={game.favorite ? "star-filled" : "star"} size={15} />
+          <Icon name={game.favorite ? "star-filled" : "star"} size={16} />
         </button>
 
         {running ? (
@@ -62,7 +65,7 @@ export const GameTile = memo(function GameTile({ game, running, onLaunch, onTogg
         {game.title}
       </div>
       <div className="tile-meta">
-        {running ? "Playing now" : !game.installed ? "Not installed" : game.playtimeMinutes > 0 ? formatPlaytime(game.playtimeMinutes) : " "}
+        {running ? "Playing now" : game.playtimeMinutes > 0 ? formatPlaytime(game.playtimeMinutes) : " "}
       </div>
     </div>
   );

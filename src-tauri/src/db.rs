@@ -65,6 +65,22 @@ CREATE TABLE setting (
 r#"
 ALTER TABLE game ADD COLUMN art_file TEXT;
 ALTER TABLE game ADD COLUMN art_checked_at INTEGER;
+"#,
+// 3: hiding was removed (the `hidden` column stays but is unused); Steam app types; achievements.
+r#"
+UPDATE game SET hidden = 0;
+
+-- What the Steam store says an app is (0 = game, 6 = software, 12 = playtest, ...).
+-- app_type NULL = not on the store (delisted, or a beta branch / tool).
+CREATE TABLE steam_app (
+    appid      TEXT PRIMARY KEY,
+    app_type   INTEGER,
+    checked_at INTEGER NOT NULL
+);
+
+ALTER TABLE game_source ADD COLUMN ach_unlocked INTEGER;
+ALTER TABLE game_source ADD COLUMN ach_total INTEGER;
+ALTER TABLE game_source ADD COLUMN ach_checked_at INTEGER;
 "#];
 
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {

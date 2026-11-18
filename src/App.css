@@ -396,7 +396,7 @@ select {
 .shade {
   position: absolute;
   inset: 0;
-  background: linear-gradient(to bottom, rgb(0 0 0 / 0.45), transparent 28%);
+  background: linear-gradient(to bottom, rgb(0 0 0 / 0.4), transparent 26%, transparent 74%, rgb(0 0 0 / 0.45));
   opacity: 0;
   transition: opacity 0.18s;
   pointer-events: none;
@@ -405,84 +405,109 @@ select {
   opacity: 1;
 }
 
+/* Store logos, top-left: plain white marks with a soft shadow, no box. */
 .badges {
   position: absolute;
-  top: 7px;
-  left: 7px;
+  top: 9px;
+  left: 9px;
   display: flex;
-  gap: 4px;
+  gap: 7px;
+  color: #fff;
+  filter: drop-shadow(0 1px 3px rgb(0 0 0 / 0.85)) drop-shadow(0 0 1px rgb(0 0 0 / 0.6));
+  opacity: 0.92;
   pointer-events: none;
 }
 .badge {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
-  background: rgb(10 11 15 / 0.72);
-  backdrop-filter: blur(6px);
-  color: #fff;
+  display: block;
 }
 
-.fav {
+/* Achievement ring, top-right. */
+.ach-ring {
   position: absolute;
   top: 6px;
   right: 6px;
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border: 0;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
   background: rgb(10 11 15 / 0.72);
   backdrop-filter: blur(6px);
+}
+.ach-ring svg {
+  position: absolute;
+  inset: 0;
+}
+.ach-track {
+  stroke: rgb(255 255 255 / 0.16);
+}
+.ach-progress {
+  stroke: var(--accent-hover);
+  transition: stroke-dashoffset 0.4s ease;
+}
+.ach-ring.complete .ach-progress {
+  stroke: #ffc94d;
+}
+.ach-count {
+  position: relative;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.ach-ring.complete .ach-count {
+  color: #ffc94d;
+}
+
+/* Shared round corner buttons (favorite bottom-left, play bottom-right). */
+.fav,
+.play {
+  position: absolute;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
   color: #fff;
   opacity: 0;
-  transition: opacity 0.15s, transform 0.15s, color 0.15s;
+  transition: opacity 0.15s, background-color 0.15s, color 0.15s;
 }
-.fav:hover {
-  transform: scale(1.12);
-}
+.tile:hover .fav,
+.tile:hover .play,
 .fav.on {
-  color: #ffc94d;
-  opacity: 1;
-}
-.tile:hover .fav {
   opacity: 1;
 }
 
-/* Round play button in the bottom-right corner, clear of the cover's title art. */
-.play {
-  position: absolute;
-  right: 8px;
-  bottom: 8px;
-  display: grid;
-  place-items: center;
-  width: 42px;
-  height: 42px;
-  padding: 0 0 0 2px;
-  border: 0;
-  border-radius: 50%;
-  background: var(--accent);
-  color: #fff;
-  box-shadow: 0 4px 14px rgb(0 0 0 / 0.5);
-  opacity: 0;
-  transform: translateY(6px) scale(0.9);
-  transition: opacity 0.16s, transform 0.16s, background 0.12s;
+.fav {
+  left: 8px;
+  width: 32px;
+  height: 32px;
+  background: rgb(10 11 15 / 0.72);
+  backdrop-filter: blur(6px);
 }
-.tile:hover .play {
-  opacity: 1;
-  transform: none;
+.fav:hover {
+  background: rgb(10 11 15 / 0.9);
+  color: #ffc94d;
+}
+.fav.on {
+  color: #ffc94d;
+}
+
+.play {
+  right: 8px;
+  width: 40px;
+  height: 40px;
+  background: var(--accent);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.45);
 }
 .play:hover {
   background: var(--accent-hover);
-  transform: scale(1.08) !important;
 }
 .play.install {
-  padding: 0;
-  background: rgb(20 22 28 / 0.85);
-  backdrop-filter: blur(8px);
-  box-shadow: 0 4px 14px rgb(0 0 0 / 0.5), inset 0 0 0 1px rgb(255 255 255 / 0.15);
+  background: rgb(10 11 15 / 0.78);
+  backdrop-filter: blur(6px);
 }
 .play.install:hover {
   background: var(--accent);
@@ -845,4 +870,66 @@ select {
   height: 38px;
   border-radius: 9px;
   background: var(--bg-hover);
+}
+
+/* ---------- toolbar controls + status bar ---------- */
+
+.spacer {
+  flex: 1;
+}
+
+.segmented {
+  display: flex;
+  height: 38px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-elev);
+}
+.segmented button {
+  padding: 0 14px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--text-dim);
+  font-weight: 550;
+  transition: background 0.12s, color 0.12s;
+}
+.segmented button:hover {
+  color: var(--text);
+}
+.segmented button.on {
+  background: var(--bg-hover);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.3);
+}
+
+.statusbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 46px;
+  padding: 0 16px 0 28px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-sidebar);
+  color: var(--text-faint);
+  font-size: 12px;
+}
+
+.add-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  transition: background 0.12s;
+}
+.add-btn:hover {
+  background: var(--accent-hover);
 }

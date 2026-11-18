@@ -18,12 +18,11 @@ export function Sidebar({ games, collections, view, onView, onCreateCollection, 
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
 
-  const visible = games.filter((g) => !g.hidden);
+  const visible = games;
   const storeCounts = new Map<StoreId, number>();
   for (const g of visible) {
     for (const s of new Set(g.sources.map((s) => s.store))) storeCounts.set(s, (storeCounts.get(s) ?? 0) + 1);
   }
-  const hiddenCount = games.length - visible.length;
   const is = (v: View) =>
     view.kind === v.kind &&
     (v.kind !== "store" || (view.kind === "store" && view.store === v.store)) &&
@@ -55,7 +54,6 @@ export function Sidebar({ games, collections, view, onView, onCreateCollection, 
       <nav>
         <div className="nav-section">Library</div>
         <Item v={{ kind: "all" }} label="All games" count={visible.length} icon="grid" />
-        <Item v={{ kind: "installed" }} label="Installed" count={visible.filter((g) => g.installed).length} icon="download" />
         <Item v={{ kind: "favorites" }} label="Favorites" count={visible.filter((g) => g.favorite).length} icon="star" />
 
         {storeCounts.size > 0 && <div className="nav-section">Stores</div>}
@@ -110,7 +108,6 @@ export function Sidebar({ games, collections, view, onView, onCreateCollection, 
       </nav>
 
       <div className="sidebar-footer">
-        {hiddenCount > 0 && <Item v={{ kind: "hidden" }} label="Hidden" count={hiddenCount} icon="eyeoff" />}
         <button className={`nav-item${view.kind === "settings" ? " active" : ""}`} onClick={() => onView({ kind: "settings" })}>
           <Icon name="settings" />
           <span className="nav-label">Settings</span>

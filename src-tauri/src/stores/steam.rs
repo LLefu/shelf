@@ -293,6 +293,122 @@ pub fn local_portrait(root: &Path, appid: &str) -> Option<PathBuf> {
     None
 }
 
+/// Steam store app type for a game (`EStoreAppType`). Others: 1 demo, 4 DLC, 6 software, 11 music, 12 beta/playtest, 13 tool…
+pub const APP_TYPE_GAME: i64 = 0;
+
+/// Names that mark test builds, servers and other non-games even when Steam calls them a game.
+fn looks_like_non_game(name: &str) -> bool {
+    let n = normalize_title(name);
+    let words: Vec<&str> = n.split(' ').collect();
+    let has = |w: &str| words.contains(&w);
+    has("demo")
+        || has("playtest")
+        || has("staging")
+        || has("unstable")
+        || has("sdk")
+        || has("soundtrack")
+        || n.contains("test server")
+        || n.contains("dedicated server")
+        || n.contains("public test")
+        || words.last() == Some(&"beta")
+        || words.last() == Some(&"test")
+}
+
+/// Whether an app belongs in the library. `app_type` is `Some(None)` when Steam doesn't list it
+/// (delisted games are kept unless their name gives them away), `None` when we couldn't check.
+pub fn is_game(appid: u32, name: &str, app_type: Option<Option<i64>>) -> bool {
+    if is_tool(appid, name) || looks_like_non_game(name) {
+        return false;
+    }
+    match app_type {
+        Some(Some(t)) => t == APP_TYPE_GAME,
+        Some(None) | None => true,
+    }
+}
+
+#[derive(Deserialize)]
+struct TypeItems {
+    #[serde(default)]
+    store_items: Vec<TypeItem>,
+}
+
+#[derive(Deserialize)]
+struct TypeItem {
+    #[serde(default)]
+    success: i64,
+    #[serde(rename = "type")]
+    app_type: Option<i64>,
+}
+
+/// Looks up store app types in batches. Returns appid -> type (`None` = not on the store).
+/// Apps missing from the result couldn't be checked (network trouble) and should be retried later.
+pub async fn app_types(client: &reqwest::Client, appids: &[u32]) -> HashMap<u32, Option<i64>> {
+    let mut out = HashMap::new();
+    for chunk in appids.chunks(100) {
+        let input = serde_json::json!({
+            "ids": chunk.iter().map(|id| serde_json::json!({ "appid": id })).collect::<Vec<_>>(),
+            "context": { "language": "english", "country_code": "US" },
+        });
+        let resp: Option<Envelope<TypeItems>> = async {
+            client
+                .get(format!("{API}/IStoreBrowseService/GetItems/v1/"))
+                .query(&[("input_json", input.to_string())])
+                .send()
+                .await
+                .ok()?
+                .json()
+                .await
+                .ok()
+        }
+        .await;
+        let Some(resp) = resp else { continue };
+        // Items come back in request order; unknown apps have no appid, so match by position.
+        if resp.response.store_items.len() != chunk.len() {
+            continue;
+        }
+        for (appid, item) in chunk.iter().zip(resp.response.store_items) {
+            out.insert(*appid, if item.success == 1 { item.app_type.or(Some(APP_TYPE_GAME)) } else { None });
+        }
+    }
+    out
+}
+
+#[derive(Deserialize)]
+struct PlayerStatsEnvelope {
+    playerstats: PlayerStats,
+}
+
+#[derive(Deserialize)]
+struct PlayerStats {
+    #[serde(default)]
+    achievements: Vec<PlayerAchievement>,
+}
+
+#[derive(Deserialize)]
+struct PlayerAchievement {
+    achieved: u8,
+}
+
+/// (unlocked, total) achievements. `Ok((0, 0))` for games without achievements.
+pub async fn achievements(client: &reqwest::Client, key: &str, steam_id: &str, appid: &str) -> Result<(i64, i64)> {
+    let resp = client
+        .get(format!("{API}/ISteamUserStats/GetPlayerAchievements/v1/"))
+        .query(&[("key", key), ("steamid", steam_id), ("appid", appid)])
+        .send()
+        .await
+        .map_err(|e| Error(e.to_string()))?;
+    // Games without stats answer 400 "Requested app has no stats".
+    if resp.status().as_u16() == 400 {
+        return Ok((0, 0));
+    }
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {}", resp.status().as_u16()).into());
+    }
+    let stats: PlayerStatsEnvelope = resp.json().await.map_err(|e| Error(e.to_string()))?;
+    let list = stats.playerstats.achievements;
+    Ok((list.iter().filter(|a| a.achieved == 1).count() as i64, list.len() as i64))
+}
+
 #[derive(Deserialize)]
 struct StoreItems {
     #[serde(default)]
@@ -375,6 +491,22 @@ mod tests {
         assert!(is_tool(228980, "Steamworks Common Redistributables"));
         assert!(is_tool(1, "Proton 9.0"));
         assert!(!is_tool(620, "Portal 2"));
+    }
+
+    #[test]
+    fn game_filter() {
+        assert!(is_game(620, "Portal 2", Some(Some(0))));
+        assert!(!is_game(431960, "Wallpaper Engine", Some(Some(6))));
+        assert!(!is_game(3780860, "Hell Let Loose Vietnam: Playtest", Some(Some(12))));
+        assert!(!is_game(367540, "Starbound - Unstable", Some(None)));
+        assert!(!is_game(700580, "Rust - Staging Branch", Some(None)));
+        assert!(!is_game(1836200, "Fallout 76 Public Test Server", None));
+        assert!(!is_game(436820, "Waltz of the Wizard (Legacy demo)", Some(Some(0))));
+        assert!(!is_game(457550, "Bigscreen Beta", Some(Some(0))));
+        // Delisted games stay; unknown (network error) stays.
+        assert!(is_game(12345, "Some Delisted Classic", Some(None)));
+        assert!(is_game(4000, "Garry's Mod", None));
+        assert!(is_game(1, "Beta Decay Adventures", Some(Some(0))));
     }
 
     #[test]

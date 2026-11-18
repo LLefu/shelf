@@ -7,6 +7,7 @@ use crate::stores::steam;
 use crate::{library, secrets, AppState};
 use futures_util::StreamExt;
 use rusqlite::params;
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Emitter, Manager};
@@ -67,8 +68,110 @@ async fn sync_steam(app: &AppHandle) -> Result<(usize, usize, Option<Error>)> {
     if root.is_none() && owned.is_none() {
         return Ok((0, 0, api_error));
     }
-    let (added, updated) = library::apply_steam(&mut state.conn(), &installed, owned.as_deref())?;
+
+    // Ask the store what each app is (game / software / playtest…). Cached, so only new apps are looked up.
+    let appids: Vec<u32> = owned.iter().flatten().map(|g| g.appid).chain(installed.iter().map(|a| a.appid)).collect();
+    let types = steam_app_types(&state, &appids).await?;
+    let keep = |appid: &str, name: &str| {
+        let id: u32 = appid.parse().unwrap_or(0);
+        steam::is_game(id, name, types.get(&id).copied())
+    };
+
+    let (added, updated) =
+        library::apply_steam(&mut state.conn(), &installed, owned.as_deref(), &keep, &state.covers_dir)?;
+    if owned.is_some() {
+        spawn_achievements_fetch(app.clone());
+    }
     Ok((added, updated, api_error))
+}
+
+/// Store app types for `appids`, from the `steam_app` cache or the store API for unknown ones.
+async fn steam_app_types(state: &AppState, appids: &[u32]) -> Result<HashMap<u32, Option<i64>>> {
+    let mut types: HashMap<u32, Option<i64>> = {
+        let conn = state.conn();
+        let mut stmt = conn.prepare("SELECT appid, app_type FROM steam_app")?;
+        stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?)))?
+            .filter_map(|r| r.ok())
+            .filter_map(|(id, t)| id.parse().ok().map(|id| (id, t)))
+            .collect()
+    };
+    let unknown: Vec<u32> = appids.iter().copied().filter(|id| !types.contains_key(id)).collect();
+    if unknown.is_empty() {
+        return Ok(types);
+    }
+    let fetched = steam::app_types(&state.http, &unknown).await;
+    {
+        let conn = state.conn();
+        let checked = now();
+        for (id, t) in &fetched {
+            conn.execute(
+                "INSERT OR REPLACE INTO steam_app (appid, app_type, checked_at) VALUES (?1, ?2, ?3)",
+                params![id.to_string(), t, checked],
+            )?;
+        }
+    }
+    types.extend(fetched);
+    Ok(types)
+}
+
+// ---------- achievements ----------
+
+const ACHIEVEMENT_CONCURRENCY: usize = 4;
+
+/// Refreshes achievement counts for Steam games played since their last check.
+fn spawn_achievements_fetch(app: AppHandle) {
+    let state = app.state::<AppState>();
+    if state.achievements_running.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = fetch_achievements(&app).await {
+            eprintln!("achievements fetch failed: {e}");
+        }
+        app.state::<AppState>().achievements_running.store(false, Ordering::SeqCst);
+        let _ = app.emit("library-updated", ());
+    });
+}
+
+async fn fetch_achievements(app: &AppHandle) -> Result<()> {
+    let state = app.state::<AppState>();
+    let (Some(key), Some(steam_id)) =
+        (secrets::get(secrets::STEAM_API_KEY)?, library::get_setting(&state.conn(), STEAM_ID_SETTING)?)
+    else {
+        return Ok(());
+    };
+    // Only played games can have unlocked achievements; re-check when played again since the last check.
+    let todo: Vec<(i64, String)> = {
+        let conn = state.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, store_game_id FROM game_source
+             WHERE store = 'steam' AND store_playtime_minutes > 0
+               AND (ach_checked_at IS NULL OR COALESCE(store_last_played, 0) > ach_checked_at)",
+        )?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+    };
+    let client = state.http.clone();
+    let mut done = 0;
+    let mut results = futures_util::stream::iter(todo)
+        .map(|(source_id, appid)| {
+            let (client, key, steam_id) = (client.clone(), key.clone(), steam_id.clone());
+            async move { (source_id, steam::achievements(&client, &key, &steam_id, &appid).await) }
+        })
+        .buffer_unordered(ACHIEVEMENT_CONCURRENCY);
+    while let Some((source_id, result)) = results.next().await {
+        // On errors (rate limit, network) leave it unchecked so the next sync retries.
+        if let Ok((unlocked, total)) = result {
+            let _ = state.conn().execute(
+                "UPDATE game_source SET ach_unlocked = ?2, ach_total = ?3, ach_checked_at = ?4 WHERE id = ?1",
+                params![source_id, unlocked, total, now()],
+            );
+        }
+        done += 1;
+        if done % 25 == 0 {
+            let _ = app.emit("library-updated", ());
+        }
+    }
+    Ok(())
 }
 
 // ---------- art ----------

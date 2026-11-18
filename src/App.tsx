@@ -19,7 +19,6 @@ const SORTS: { key: SortKey; label: string }[] = [
   { key: "title", label: "Name" },
   { key: "lastPlayed", label: "Recently played" },
   { key: "playtime", label: "Most played" },
-  { key: "added", label: "Recently added" },
 ];
 
 type DialogState = { game: Game | null; initial?: LaunchTarget } | null;
@@ -34,6 +33,7 @@ export default function App() {
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<SortKey>("title");
   const [tileSize, setTileSize] = useState(180);
+  const [installedOnly, setInstalledOnly] = useState(false);
   const [dialog, setDialog] = useState<DialogState>(null);
   const [menu, setMenu] = useState<MenuState>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -80,7 +80,8 @@ export default function App() {
     (async () => {
       try {
         const settings = await api.getSettings();
-        if (settings.sort) setSort(settings.sort as SortKey);
+        if (settings.sort && SORTS.some((s) => s.key === settings.sort)) setSort(settings.sort as SortKey);
+        if (settings.installedOnly) setInstalledOnly(settings.installedOnly === "true");
         if (settings.tileSize) setTileSize(Number(settings.tileSize));
         await refresh();
         setRunning(new Set(await api.runningGames()));
@@ -144,9 +145,10 @@ export default function App() {
     const t = setTimeout(() => {
       api.setSetting("sort", sort).catch(showError);
       api.setSetting("tileSize", String(tileSize)).catch(showError);
+      api.setSetting("installedOnly", String(installedOnly)).catch(showError);
     }, 400);
     return () => clearTimeout(t);
-  }, [sort, tileSize, loaded, showError]);
+  }, [sort, tileSize, installedOnly, loaded, showError]);
 
   // If the selected collection is deleted, fall back to All.
   useEffect(() => {
@@ -156,8 +158,7 @@ export default function App() {
   const visibleGames = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = games.filter((g) => {
-      if (view.kind === "hidden" ? !g.hidden : g.hidden) return false;
-      if (view.kind === "installed" && !g.installed) return false;
+      if (installedOnly && !g.installed) return false;
       if (view.kind === "favorites" && !g.favorite) return false;
       if (view.kind === "store" && !g.sources.some((s) => s.store === view.store)) return false;
       if (view.kind === "collection" && !g.collectionIds.includes(view.id)) return false;
@@ -168,16 +169,14 @@ export default function App() {
       title: byTitle,
       lastPlayed: (a, b) => (b.lastPlayed ?? 0) - (a.lastPlayed ?? 0) || byTitle(a, b),
       playtime: (a, b) => b.playtimeMinutes - a.playtimeMinutes || byTitle(a, b),
-      added: (a, b) => b.addedAt - a.addedAt || byTitle(a, b),
+
     };
     return list.sort(cmp[sort]);
-  }, [games, view, search, sort]);
+  }, [games, view, search, sort, installedOnly]);
 
   const viewTitle =
     view.kind === "all" ? "All games"
-    : view.kind === "installed" ? "Installed"
     : view.kind === "favorites" ? "Favorites"
-    : view.kind === "hidden" ? "Hidden games"
     : view.kind === "store" ? STORES[view.store].name
     : view.kind === "settings" ? "Settings"
     : (collections.find((c) => c.id === view.id)?.name ?? "");
@@ -253,7 +252,6 @@ export default function App() {
       items.push(
         { type: "separator" },
         { type: "item", label: game.favorite ? "Remove from favorites" : "Add to favorites", onClick: () => toggleFavorite(game) },
-        { type: "item", label: game.hidden ? "Unhide" : "Hide", onClick: () => patch(game, { hidden: !game.hidden }) },
         { type: "item", label: "Edit…", onClick: () => setDialog({ game }) },
       );
       if (collections.length) {
@@ -263,7 +261,7 @@ export default function App() {
           items.push({ type: "item", label: c.name, checked: member, onClick: () => toggleCollection(game, c, !member) });
         }
       }
-      // Store games would just come back on the next sync, so those can only be hidden.
+      // Store games would just come back on the next sync, so only manual games can be removed.
       if (game.sources.every((s) => s.store === "manual")) {
         items.push({ type: "separator" }, { type: "item", label: "Remove from library", danger: true, onClick: () => removeGame(game) });
       }
@@ -340,10 +338,6 @@ export default function App() {
       ) : (
       <main className="main">
         <header className="toolbar">
-          <div className="view-title">
-            <h1>{viewTitle}</h1>
-            <span className="muted">{visibleGames.length} {visibleGames.length === 1 ? "game" : "games"}</span>
-          </div>
           <div className="search">
             <Icon name="search" />
             <input
@@ -354,6 +348,15 @@ export default function App() {
               onKeyDown={(e) => e.key === "Escape" && (setSearch(""), e.currentTarget.blur())}
             />
           </div>
+          <div className="spacer" />
+          <div className="segmented" role="group" aria-label="Which games to show">
+            <button className={installedOnly ? "" : "on"} onClick={() => setInstalledOnly(false)}>
+              All
+            </button>
+            <button className={installedOnly ? "on" : ""} onClick={() => setInstalledOnly(true)}>
+              Installed
+            </button>
+          </div>
           <select className="select" value={sort} onChange={(e) => setSort(e.target.value as SortKey)} title="Sort by">
             {SORTS.map((s) => (
               <option key={s.key} value={s.key}>
@@ -361,19 +364,6 @@ export default function App() {
               </option>
             ))}
           </select>
-          <input
-            className="size-slider"
-            type="range"
-            min={120}
-            max={280}
-            step={10}
-            value={tileSize}
-            onChange={(e) => setTileSize(Number(e.target.value))}
-            title="Poster size"
-          />
-          <button className="btn primary" onClick={() => setDialog({ game: null })}>
-            <Icon name="plus" /> Add game
-          </button>
         </header>
 
         <section className="grid-scroll">
@@ -426,6 +416,27 @@ export default function App() {
             </>
           )}
         </section>
+        <footer className="statusbar">
+          <span className="muted">
+            {viewTitle} · {visibleGames.length} {visibleGames.length === 1 ? "game" : "games"}
+          </span>
+          <div className="spacer" />
+          <Icon name="grid" size={13} />
+          <input
+            className="size-slider"
+            type="range"
+            min={120}
+            max={280}
+            step={10}
+            value={tileSize}
+            onChange={(e) => setTileSize(Number(e.target.value))}
+            title="Poster size"
+            aria-label="Poster size"
+          />
+          <button className="add-btn" onClick={() => setDialog({ game: null })} title="Add a game">
+            <Icon name="plus" size={16} />
+          </button>
+        </footer>
       </main>
       )}
 

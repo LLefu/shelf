@@ -17,7 +17,6 @@ export interface Game {
   title: string;
   sortTitle: string;
   favorite: boolean;
-  hidden: boolean;
   coverPath: string | null;
   hasCustomCover: boolean;
   defaultSourceId: number | null;
@@ -27,6 +26,7 @@ export interface Game {
   lastPlayed: number | null;
   sources: Source[];
   collectionIds: number[];
+  achievements: Achievements | null;
 }
 
 export interface Collection {
@@ -45,20 +45,17 @@ export interface ManualGameInput {
 export interface GamePatch {
   title?: string;
   favorite?: boolean;
-  hidden?: boolean;
   defaultSourceId?: number;
 }
 
 export type View =
   | { kind: "all" }
-  | { kind: "installed" }
   | { kind: "favorites" }
-  | { kind: "hidden" }
   | { kind: "store"; store: StoreId }
   | { kind: "collection"; id: number }
   | { kind: "settings" };
 
-export type SortKey = "title" | "lastPlayed" | "playtime" | "added";
+export type SortKey = "title" | "lastPlayed" | "playtime";
 
 export interface SyncReport {
   added: number;
@@ -70,4 +67,9 @@ export interface SteamSettings {
   hasApiKey: boolean;
   steamId: string | null;
   steamInstalled: boolean;
+}
+
+export interface Achievements {
+  unlocked: number;
+  total: number;
 }

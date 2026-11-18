@@ -32,6 +32,8 @@ pub struct AppState {
     art_running: AtomicBool,
     /// Set when art is requested while a fetch is running; the fetch then runs once more.
     art_rerun: AtomicBool,
+    /// True while achievement counts are being refreshed.
+    achievements_running: AtomicBool,
 }
 
 impl AppState {
@@ -66,6 +68,7 @@ pub fn run() {
                 sync_lock: tokio::sync::Mutex::new(()),
                 art_running: AtomicBool::new(false),
                 art_rerun: AtomicBool::new(false),
+                achievements_running: AtomicBool::new(false),
             });
             Ok(())
         })

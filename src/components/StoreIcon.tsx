@@ -16,7 +16,7 @@ const PATHS: Record<StoreId, string> = {
 
 export function StoreIcon({ store, size = 14 }: { store: StoreId; size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-label={STORES[store].name} role="img">
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-label={STORES[store].name} role="img" style={{ display: "block" }}>
       <title>{STORES[store].name}</title>
       <path d={PATHS[store]} />
     </svg>
