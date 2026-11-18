@@ -402,7 +402,7 @@ export default function App() {
             </div>
           ) : (
             <>
-            {steam && !steam.signedIn && !(steam.hasApiKey && steam.steamId) && games.some((g) => g.sources.some((s) => s.store === "steam")) && (
+            {steam && !steam.signedIn && games.some((g) => g.sources.some((s) => s.store === "steam")) && (
               <div className="banner">
                 <p>
                   Only your <b>installed</b> Steam games are shown. Sign in to Steam to see every game you own, your family

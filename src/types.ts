@@ -66,8 +66,6 @@ export interface SyncReport {
 }
 
 export interface SteamSettings {
-  hasApiKey: boolean;
-  steamId: string | null;
   steamInstalled: boolean;
   signedIn: boolean;
 }

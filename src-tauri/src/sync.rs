@@ -16,7 +16,6 @@ use tauri::{AppHandle, Emitter, Manager};
 const ART_RETRY_SECS: i64 = 7 * 24 * 3600;
 const ART_DOWNLOAD_CONCURRENCY: usize = 6;
 
-pub const STEAM_ID_SETTING: &str = "steam_id";
 
 /// Refreshes every store. A failing store is reported in `errors` and doesn't stop the others.
 pub async fn sync_all(app: &AppHandle) -> Result<SyncReport> {
@@ -54,38 +53,23 @@ async fn sync_steam(app: &AppHandle) -> Result<(usize, usize, Option<Error>)> {
         None => Vec::new(),
     };
 
-    // Signing in is the main way in; the Web API key (+ SteamID setting) is an optional fallback.
+    // Owned games, playtime and your SteamID all come from the Steam sign-in.
     let (token, token_error) = match steam_web::access_token(&state.http).await {
         Ok(t) => (t, None),
         Err(e) => (None, Some(e)),
     };
-    let key = secrets::get(secrets::STEAM_API_KEY)?;
-    let steam_id = token
-        .as_deref()
-        .and_then(steam_web::token_steam_id)
-        .or(library::get_setting(&state.conn(), STEAM_ID_SETTING)?);
+    let steam_id = token.as_deref().and_then(steam_web::token_steam_id);
 
     let mut owned = None;
     let mut api_error = token_error;
     if let (Some(t), Some(id)) = (&token, &steam_id) {
-        match steam::owned_games(&state.http, steam::SteamAuth::Token(t), id).await {
+        match steam::owned_games(&state.http, t, id).await {
             Ok(games) => owned = Some(games),
             Err(e) => api_error = Some(e),
         }
     }
-    if owned.is_none() {
-        if let (Some(k), Some(id)) = (&key, &steam_id) {
-            match steam::owned_games(&state.http, steam::SteamAuth::Key(k), id).await {
-                Ok(games) => {
-                    owned = Some(games);
-                    api_error = None; // the fallback worked
-                }
-                Err(e) => api_error = api_error.or(Some(e)),
-            }
-        }
-    }
 
-    // No Steam on this PC and no account configured: nothing to do.
+    // No Steam on this PC and not signed in: nothing to do.
     if root.is_none() && owned.is_none() {
         return Ok((0, 0, api_error));
     }
@@ -182,7 +166,6 @@ async fn steam_app_types(state: &AppState, appids: &[u32]) -> Result<HashMap<u32
 
 // ---------- achievements ----------
 
-const ACHIEVEMENT_CONCURRENCY: usize = 4;
 
 /// Refreshes achievement counts for Steam games played since their last check.
 fn spawn_achievements_fetch(app: AppHandle) {
@@ -221,43 +204,14 @@ async fn fetch_achievements(app: &AppHandle) -> Result<()> {
         );
     };
 
-    // Signed in: one batched request per 50 games.
-    if let Some(token) = steam_web::access_token(&state.http).await.ok().flatten() {
-        if let Some(steam_id) = steam_web::token_steam_id(&token) {
-            let appids: Vec<u32> = todo.iter().filter_map(|(_, a)| a.parse().ok()).collect();
-            if let Ok(progress) = steam_web::achievements_progress(&state.http, &token, &steam_id, &appids).await {
-                for (source_id, appid) in &todo {
-                    let (unlocked, total) = appid.parse().ok().and_then(|id: u32| progress.get(&id).copied()).unwrap_or((0, 0));
-                    save(*source_id, unlocked, total);
-                }
-                return Ok(());
-            }
-        }
-    }
-
-    // Fallback: Web API key, one request per game.
-    let (Some(key), Some(steam_id)) =
-        (secrets::get(secrets::STEAM_API_KEY)?, library::get_setting(&state.conn(), STEAM_ID_SETTING)?)
-    else {
-        return Ok(());
-    };
-    let client = state.http.clone();
-    let mut done = 0;
-    let mut results = futures_util::stream::iter(todo)
-        .map(|(source_id, appid)| {
-            let (client, key, steam_id) = (client.clone(), key.clone(), steam_id.clone());
-            async move { (source_id, steam::achievements(&client, &key, &steam_id, &appid).await) }
-        })
-        .buffer_unordered(ACHIEVEMENT_CONCURRENCY);
-    while let Some((source_id, result)) = results.next().await {
-        // On errors (rate limit, network) leave it unchecked so the next sync retries.
-        if let Ok((unlocked, total)) = result {
-            save(source_id, unlocked, total);
-        }
-        done += 1;
-        if done % 25 == 0 {
-            let _ = app.emit("library-updated", ());
-        }
+    // One batched request per 50 games (on errors, games stay unchecked so the next sync retries).
+    let Some(token) = steam_web::access_token(&state.http).await? else { return Ok(()) };
+    let Some(steam_id) = steam_web::token_steam_id(&token) else { return Ok(()) };
+    let appids: Vec<u32> = todo.iter().filter_map(|(_, a)| a.parse().ok()).collect();
+    let progress = steam_web::achievements_progress(&state.http, &token, &steam_id, &appids).await?;
+    for (source_id, appid) in &todo {
+        let (unlocked, total) = appid.parse().ok().and_then(|id: u32| progress.get(&id).copied()).unwrap_or((0, 0));
+        save(*source_id, unlocked, total);
     }
     Ok(())
 }

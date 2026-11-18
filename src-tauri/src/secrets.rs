@@ -88,7 +88,6 @@ mod imp {
     }
 }
 
-pub const STEAM_API_KEY: &str = "steam_api_key";
 pub const SGDB_API_KEY: &str = "sgdb_api_key";
 /// Steam sign-in (family library): short-lived access token, and the long-lived refresh token.
 pub const STEAM_WEB_TOKEN: &str = "steam_web_token";

@@ -17,9 +17,6 @@ export const api = {
   listGames: () => invoke<Game[]>("list_games"),
   syncLibrary: () => invoke<SyncReport>("sync_library"),
   getSteamSettings: () => invoke<SteamSettings>("get_steam_settings"),
-  saveSteamSettings: (apiKey: string | null, steamId: string) =>
-    invoke<SteamSettings>("save_steam_settings", { apiKey, steamId }),
-  disconnectSteam: () => invoke<SteamSettings>("disconnect_steam"),
   steamLoginQr: () => invoke<LoginSession>("steam_login_qr"),
   steamLoginPassword: (account: string, password: string) =>
     invoke<LoginSession>("steam_login_password", { account, password }),

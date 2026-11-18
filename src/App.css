@@ -1125,23 +1125,3 @@ select {
 .signin-row .btn {
   flex-shrink: 0;
 }
-
-.advanced {
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
-}
-.advanced summary {
-  color: var(--text-dim);
-  font-size: 13px;
-  font-weight: 550;
-  cursor: pointer;
-}
-.advanced summary:hover {
-  color: var(--text);
-}
-.advanced[open] summary {
-  margin-bottom: 12px;
-}
-.advanced > p {
-  margin-bottom: 14px;
-}

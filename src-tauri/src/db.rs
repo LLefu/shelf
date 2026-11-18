@@ -85,6 +85,10 @@ ALTER TABLE game_source ADD COLUMN ach_checked_at INTEGER;
 // 4: Steam ownership: 'owned' (your own copy) or 'family' (borrowed through Steam Families).
 r#"
 ALTER TABLE game_source ADD COLUMN ownership TEXT;
+"#,
+// 5: the Steam Web API key option was removed (Steam sign-in covers everything).
+r#"
+DELETE FROM setting WHERE key = 'steam_id';
 "#];
 
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {

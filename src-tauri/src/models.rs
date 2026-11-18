@@ -79,8 +79,6 @@ pub struct SyncReport {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SteamSettings {
-    pub has_api_key: bool,
-    pub steam_id: Option<String>,
     /// Signed in to Steam inside Shelf (needed for the family library).
     pub signed_in: bool,
     /// Whether a local Steam install was found.

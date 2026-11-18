@@ -67,6 +67,8 @@ pub fn run() {
             let covers_dir = data_dir.join("covers");
             std::fs::create_dir_all(&covers_dir)?;
             let conn = db::open(&data_dir.join("shelf.db"))?;
+            // The Steam Web API key option was removed; forget any key saved by older versions.
+            let _ = secrets::delete("steam_api_key");
             let (watch_tx, watch_rx) = std::sync::mpsc::channel();
             app.manage(AppState {
                 db: Mutex::new(conn),
@@ -114,8 +116,6 @@ pub fn run() {
             commands::steam_sign_out,
             commands::quit_app,
             commands::get_steam_settings,
-            commands::save_steam_settings,
-            commands::disconnect_steam,
             commands::running_games,
             commands::list_collections,
             commands::create_collection,

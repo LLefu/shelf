@@ -347,11 +347,6 @@ pub fn get_setting(conn: &Connection, key: &str) -> Result<Option<String>> {
     Ok(conn.query_row("SELECT value FROM setting WHERE key = ?1", [key], |r| r.get(0)).optional()?)
 }
 
-pub fn delete_setting(conn: &Connection, key: &str) -> Result<()> {
-    conn.execute("DELETE FROM setting WHERE key = ?1", [key])?;
-    Ok(())
-}
-
 /// Merges Steam data into the library. `installed` is the local scan (authoritative for install state).
 /// `owned` is the Web API result and `family` the games borrowed through Steam Families (with your
 /// playtime); either is `None` if it isn't configured or failed, and then that part is left alone.

@@ -20,47 +20,13 @@ pub fn get_steam_settings(state: State<AppState>) -> Result<SteamSettings> {
     steam_settings(&state)
 }
 
-fn steam_settings(state: &AppState) -> Result<SteamSettings> {
+fn steam_settings(_state: &AppState) -> Result<SteamSettings> {
     Ok(SteamSettings {
-        has_api_key: secrets::get(secrets::STEAM_API_KEY)?.is_some(),
-        steam_id: library::get_setting(&state.conn(), crate::sync::STEAM_ID_SETTING)?,
         steam_installed: steam::steam_root().is_some(),
         signed_in: crate::stores::steam_web::is_signed_in()?,
     })
 }
 
-/// Validates the key + profile against the real API before saving anything.
-/// `api_key: None` (or blank) keeps the stored key.
-#[tauri::command]
-pub async fn save_steam_settings(app: AppHandle, api_key: Option<String>, steam_id: String) -> Result<SteamSettings> {
-    let state = app.state::<AppState>();
-    let new_key = api_key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
-    if let Some(k) = &new_key {
-        if k.len() != 32 || !k.chars().all(|c| c.is_ascii_hexdigit()) {
-            return Err("That doesn't look like a Steam Web API key (it should be 32 letters and digits)".into());
-        }
-    }
-    let key = match new_key.clone() {
-        Some(k) => k,
-        None => secrets::get(secrets::STEAM_API_KEY)?.ok_or("Enter your Steam Web API key")?,
-    };
-    let id = steam::resolve_steam_id(&state.http, &key, &steam_id).await?;
-    steam::owned_games(&state.http, steam::SteamAuth::Key(&key), &id).await?;
-
-    if let Some(k) = new_key {
-        secrets::set(secrets::STEAM_API_KEY, &k)?;
-    }
-    library::set_setting(&state.conn(), crate::sync::STEAM_ID_SETTING, &id)?;
-    steam_settings(&state)
-}
-
-/// Forgets the API key and account. Games already in the library stay.
-#[tauri::command]
-pub fn disconnect_steam(state: State<AppState>) -> Result<SteamSettings> {
-    secrets::delete(secrets::STEAM_API_KEY)?;
-    library::delete_setting(&state.conn(), crate::sync::STEAM_ID_SETTING)?;
-    steam_settings(&state)
-}
 
 // ---------- SteamGridDB ----------
 
@@ -282,19 +248,10 @@ pub async fn steam_login_code(app: AppHandle, client_id: String, steam_id: Strin
     steam_web::submit_code(&app.state::<AppState>().http, &client_id, &steam_id, &code, guard).await
 }
 
-/// Polled by the sign-in dialog. When done, the tokens are stored and the account becomes the
-/// Steam account Shelf syncs (if none was set up yet).
+/// Polled by the sign-in dialog. When done, the tokens are stored and that account is the one Shelf syncs.
 #[tauri::command]
 pub async fn steam_login_poll(app: AppHandle, client_id: String, request_id: String) -> Result<PollResult> {
-    let state = app.state::<AppState>();
-    let result = steam_web::poll(&state.http, &client_id, &request_id).await?;
-    if let PollResult::Done { steam_id, .. } = &result {
-        let conn = state.conn();
-        if library::get_setting(&conn, crate::sync::STEAM_ID_SETTING)?.is_none() {
-            library::set_setting(&conn, crate::sync::STEAM_ID_SETTING, steam_id)?;
-        }
-    }
-    Ok(result)
+    steam_web::poll(&app.state::<AppState>().http, &client_id, &request_id).await
 }
 
 #[tauri::command]

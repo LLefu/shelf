@@ -155,7 +155,7 @@ async fn get_json<T: serde::de::DeserializeOwned>(client: &reqwest::Client, url:
     let resp = client.get(url).query(query).send().await.map_err(|e| Error(format!("Couldn't reach Steam: {e}")))?;
     match resp.status().as_u16() {
         200 => {}
-        401 | 403 => return Err("Steam rejected the API key. Check it at steamcommunity.com/dev/apikey.".into()),
+        401 | 403 => return Err("Steam rejected the sign-in. Sign in to Steam again in Settings.".into()),
         429 => return Err("Steam is rate-limiting requests. Try again in a minute.".into()),
         code => return Err(format!("Steam API returned HTTP {code}").into()),
     }
@@ -163,28 +163,13 @@ async fn get_json<T: serde::de::DeserializeOwned>(client: &reqwest::Client, url:
 }
 
 /// Every game on the account, with playtime. Errors clearly when the profile hides game details.
-/// How a Steam Web API call is authorized: the user's Web API key, or a signed-in session token.
-#[derive(Clone, Copy)]
-pub enum SteamAuth<'a> {
-    Key(&'a str),
-    Token(&'a str),
-}
-
-impl<'a> SteamAuth<'a> {
-    pub fn param(self) -> (&'static str, &'a str) {
-        match self {
-            SteamAuth::Key(k) => ("key", k),
-            SteamAuth::Token(t) => ("access_token", t),
-        }
-    }
-}
-
-pub async fn owned_games(client: &reqwest::Client, auth: SteamAuth<'_>, steam_id: &str) -> Result<Vec<OwnedGame>> {
+/// Uses the access token from the Steam sign-in.
+pub async fn owned_games(client: &reqwest::Client, token: &str, steam_id: &str) -> Result<Vec<OwnedGame>> {
     let r: Envelope<OwnedGamesResponse> = get_json(
         client,
         &format!("{API}/IPlayerService/GetOwnedGames/v1/"),
         &[
-            auth.param(),
+            ("access_token", token),
             ("steamid", steam_id),
             ("include_appinfo", "1"),
             ("include_played_free_games", "1"),
@@ -208,38 +193,6 @@ pub async fn owned_games(client: &reqwest::Client, auth: SteamAuth<'_>, steam_id
             last_played: (g.rtime_last_played > 0).then_some(g.rtime_last_played),
         })
         .collect())
-}
-
-#[derive(Deserialize)]
-struct VanityResponse {
-    success: u8,
-    steamid: Option<String>,
-}
-
-/// Accepts a SteamID64, a profile URL (`/profiles/<id>` or `/id/<name>`) or a custom URL name.
-pub async fn resolve_steam_id(client: &reqwest::Client, key: &str, input: &str) -> Result<String> {
-    let input = input.trim().trim_end_matches('/');
-    if input.is_empty() {
-        return Err("Enter your SteamID64 or profile URL".into());
-    }
-    if let Some(id) = parse_steam_id64(input) {
-        return Ok(id);
-    }
-    if let Some(rest) = input.split("/profiles/").nth(1) {
-        return parse_steam_id64(rest.split('/').next().unwrap_or(""))
-            .ok_or_else(|| Error("That profile URL doesn't contain a valid SteamID64".into()));
-    }
-    let vanity = input.split("/id/").nth(1).map(|s| s.split('/').next().unwrap_or("")).unwrap_or(input);
-    let r: Envelope<VanityResponse> =
-        get_json(client, &format!("{API}/ISteamUser/ResolveVanityURL/v1/"), &[("key", key), ("vanityurl", vanity)]).await?;
-    match (r.response.success, r.response.steamid) {
-        (1, Some(id)) => Ok(id),
-        _ => Err(format!("Couldn't find a Steam profile called \"{vanity}\"").into()),
-    }
-}
-
-fn parse_steam_id64(s: &str) -> Option<String> {
-    (s.len() == 17 && s.starts_with("7656") && s.chars().all(|c| c.is_ascii_digit())).then(|| s.to_string())
 }
 
 #[derive(Deserialize)]
@@ -390,42 +343,6 @@ pub async fn app_types(client: &reqwest::Client, appids: &[u32]) -> HashMap<u32,
 }
 
 #[derive(Deserialize)]
-struct PlayerStatsEnvelope {
-    playerstats: PlayerStats,
-}
-
-#[derive(Deserialize)]
-struct PlayerStats {
-    #[serde(default)]
-    achievements: Vec<PlayerAchievement>,
-}
-
-#[derive(Deserialize)]
-struct PlayerAchievement {
-    achieved: u8,
-}
-
-/// (unlocked, total) achievements. `Ok((0, 0))` for games without achievements.
-pub async fn achievements(client: &reqwest::Client, key: &str, steam_id: &str, appid: &str) -> Result<(i64, i64)> {
-    let resp = client
-        .get(format!("{API}/ISteamUserStats/GetPlayerAchievements/v1/"))
-        .query(&[("key", key), ("steamid", steam_id), ("appid", appid)])
-        .send()
-        .await
-        .map_err(|e| Error(e.to_string()))?;
-    // Games without stats answer 400 "Requested app has no stats".
-    if resp.status().as_u16() == 400 {
-        return Ok((0, 0));
-    }
-    if !resp.status().is_success() {
-        return Err(format!("HTTP {}", resp.status().as_u16()).into());
-    }
-    let stats: PlayerStatsEnvelope = resp.json().await.map_err(|e| Error(e.to_string()))?;
-    let list = stats.playerstats.achievements;
-    Ok((list.iter().filter(|a| a.achieved == 1).count() as i64, list.len() as i64))
-}
-
-#[derive(Deserialize)]
 struct StoreItems {
     #[serde(default)]
     store_items: Vec<StoreItemAssets>,
@@ -501,9 +418,7 @@ mod tests {
     }
 
     #[test]
-    fn steam_id_parsing() {
-        assert_eq!(parse_steam_id64("76561198000000000").as_deref(), Some("76561198000000000"));
-        assert!(parse_steam_id64("1234").is_none());
+    fn tool_detection() {
         assert!(is_tool(228980, "Steamworks Common Redistributables"));
         assert!(is_tool(1, "Proton 9.0"));
         assert!(!is_tool(620, "Portal 2"));
@@ -557,26 +472,6 @@ mod tests {
         println!("{with_art} have local portrait art");
         for a in apps.iter().take(8) {
             println!("  {} {} -> {}", a.appid, a.name, a.install_dir.display());
-        }
-    }
-
-    /// Hits the real Web API. Run with STEAM_KEY and STEAM_ID set: `cargo test -- --ignored --nocapture`.
-    #[test]
-    #[ignore]
-    fn fetch_owned_games() {
-        let (Ok(key), Ok(id)) = (std::env::var("STEAM_KEY"), std::env::var("STEAM_ID")) else {
-            println!("STEAM_KEY / STEAM_ID not set, skipping");
-            return;
-        };
-        let rt = tauri::async_runtime::block_on(async {
-            let client = reqwest::Client::new();
-            let id = resolve_steam_id(&client, &key, &id).await.unwrap();
-            owned_games(&client, SteamAuth::Key(&key), &id).await
-        });
-        let games = rt.unwrap();
-        println!("{} owned games", games.len());
-        for g in games.iter().take(5) {
-            println!("  {} {} {} min", g.appid, g.name, g.playtime_minutes);
         }
     }
 }
