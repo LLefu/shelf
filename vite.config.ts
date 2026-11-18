@@ -8,6 +8,12 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig(() => ({
   plugins: [react()],
 
+  // Pre-bundle deps that are only imported by dialogs, so opening one the first time doesn't
+  // make Vite discover a new dependency and reload the whole app mid-click.
+  optimizeDeps: {
+    include: ["qrcode", "simple-icons"],
+  },
+
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
   // 1. prevent Vite from obscuring rust errors

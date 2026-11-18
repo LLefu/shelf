@@ -1088,3 +1088,28 @@ select {
 .login-body .btn.primary {
   width: 100%;
 }
+
+/* ---------- crash screen ---------- */
+
+.crash {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  height: 100%;
+  padding: 40px;
+  text-align: center;
+}
+.crash h2 {
+  margin: 0;
+}
+.crash pre {
+  max-width: 640px;
+  padding: 12px 16px;
+  border-radius: var(--radius);
+  background: var(--bg-elev);
+  color: var(--danger);
+  white-space: pre-wrap;
+  user-select: text;
+}
