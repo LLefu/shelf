@@ -16,7 +16,6 @@ import type { Collection, Game, SortKey, SteamSettings, View } from "./types";
 import "./App.css";
 
 const SORTS: { key: SortKey; label: string }[] = [
-  { key: "title", label: "Name" },
   { key: "lastPlayed", label: "Recently played" },
   { key: "playtime", label: "Most played" },
 ];
@@ -31,7 +30,7 @@ export default function App() {
   const [loaded, setLoaded] = useState(false);
   const [view, setView] = useState<View>({ kind: "all" });
   const [search, setSearch] = useState("");
-  const [sort, setSort] = useState<SortKey>("title");
+  const [sort, setSort] = useState<SortKey>("lastPlayed");
   const [tileSize, setTileSize] = useState(180);
   const [installedOnly, setInstalledOnly] = useState(false);
   const [dialog, setDialog] = useState<DialogState>(null);
@@ -166,7 +165,6 @@ export default function App() {
     });
     const byTitle = (a: Game, b: Game) => a.sortTitle.localeCompare(b.sortTitle, undefined, { numeric: true });
     const cmp: Record<SortKey, (a: Game, b: Game) => number> = {
-      title: byTitle,
       lastPlayed: (a, b) => (b.lastPlayed ?? 0) - (a.lastPlayed ?? 0) || byTitle(a, b),
       playtime: (a, b) => b.playtimeMinutes - a.playtimeMinutes || byTitle(a, b),
 
@@ -357,13 +355,13 @@ export default function App() {
               Installed
             </button>
           </div>
-          <select className="select" value={sort} onChange={(e) => setSort(e.target.value as SortKey)} title="Sort by">
+          <div className="segmented" role="group" aria-label="Sort by">
             {SORTS.map((s) => (
-              <option key={s.key} value={s.key}>
+              <button key={s.key} className={sort === s.key ? "on" : ""} onClick={() => setSort(s.key)}>
                 {s.label}
-              </option>
+              </button>
             ))}
-          </select>
+          </div>
         </header>
 
         <section className="grid-scroll">

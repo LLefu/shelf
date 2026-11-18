@@ -55,7 +55,7 @@ export type View =
   | { kind: "collection"; id: number }
   | { kind: "settings" };
 
-export type SortKey = "title" | "lastPlayed" | "playtime";
+export type SortKey = "lastPlayed" | "playtime";
 
 export interface SyncReport {
   added: number;
