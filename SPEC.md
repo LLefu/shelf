@@ -31,9 +31,9 @@ with proper poster art, playtime and achievements, and launches them through the
 | Epic | Epic's login page in a Shelf window | Library service + catalog | Launcher manifests (`*.item`) | `com.epicgames.launcher://` | Epic |
 | GOG | GOG's login page in a Shelf window | `user/data/games` + public catalog | Registry (`GOG.com\Games`) | Runs the exe directly | Shelf's watcher |
 | Manual | — | User adds an `.exe` or shortcut (`.lnk`) | File exists | Runs the exe | Shelf's watcher |
-| EA | EA's login page in a Shelf window; its cookies (Credential Manager) yield access tokens | GraphQL `ownedGameProducts` + offers (titles, pack art) | Uninstall entries with `__Installerinstallerdata.xml` | `origin2://game/launch` | Shelf's watcher |
-| Ubisoft Connect | Ubisoft's login page; a hand-off script passes the session from local storage; renewed with the remember-me ticket | GraphQL `games(isOwned)` (PC only) | Registry (`Ubisoftauncherinstalls`) | `uplay://launch/` | shelf's watcher |
-| battle.net | blizzard's account page; its cookies are replayed and renewed | `account.battle.net/api/games-and-subs` + classic games | agent `product.db` (product codes) + uninstall entries | `battle.net.exe --exec="launch <code>"` | shelf's watcher |
+| EA | EA's login page in a Shelf window; its cookies (Credential Manager) yield access tokens | GraphQL `ownedGameProducts` + offers (titles, pack art) | Uninstall entries with `__Installer\installerdata.xml` | `origin2://game/launch` | Shelf's watcher |
+| Ubisoft Connect | Ubisoft's login page; a hand-off script passes the session from local storage; renewed with the remember-me ticket | GraphQL `games(isOwned)` (PC only) | Registry (`Ubisoft\Launcher\Installs`) | `uplay://launch/` | Shelf's watcher |
+| Battle.net | Blizzard's account page; its cookies are replayed and renewed | `account.battle.net/api/games-and-subs` + classic games | Agent `product.db` (product codes) + uninstall entries | `Battle.net.exe --exec="launch <code>"` | Shelf's watcher |
 
 Only real games are listed: Steam apps are classified through the store API (software, playtests,
 demos and test branches are dropped), Epic/GOG items through their catalogs (DLC/add-ons dropped).
