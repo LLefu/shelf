@@ -163,12 +163,28 @@ async fn get_json<T: serde::de::DeserializeOwned>(client: &reqwest::Client, url:
 }
 
 /// Every game on the account, with playtime. Errors clearly when the profile hides game details.
-pub async fn owned_games(client: &reqwest::Client, key: &str, steam_id: &str) -> Result<Vec<OwnedGame>> {
+/// How a Steam Web API call is authorized: the user's Web API key, or a signed-in session token.
+#[derive(Clone, Copy)]
+pub enum SteamAuth<'a> {
+    Key(&'a str),
+    Token(&'a str),
+}
+
+impl<'a> SteamAuth<'a> {
+    pub fn param(self) -> (&'static str, &'a str) {
+        match self {
+            SteamAuth::Key(k) => ("key", k),
+            SteamAuth::Token(t) => ("access_token", t),
+        }
+    }
+}
+
+pub async fn owned_games(client: &reqwest::Client, auth: SteamAuth<'_>, steam_id: &str) -> Result<Vec<OwnedGame>> {
     let r: Envelope<OwnedGamesResponse> = get_json(
         client,
         &format!("{API}/IPlayerService/GetOwnedGames/v1/"),
         &[
-            ("key", key),
+            auth.param(),
             ("steamid", steam_id),
             ("include_appinfo", "1"),
             ("include_played_free_games", "1"),
@@ -555,7 +571,7 @@ mod tests {
         let rt = tauri::async_runtime::block_on(async {
             let client = reqwest::Client::new();
             let id = resolve_steam_id(&client, &key, &id).await.unwrap();
-            owned_games(&client, &key, &id).await
+            owned_games(&client, SteamAuth::Key(&key), &id).await
         });
         let games = rt.unwrap();
         println!("{} owned games", games.len());

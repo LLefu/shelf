@@ -389,7 +389,7 @@ export default function App() {
               </p>
               <div className="row">
                 <button className="btn" onClick={() => setView({ kind: "settings" })}>
-                  Connect Steam
+                  Sign in to Steam
                 </button>
                 <button className="btn primary" onClick={() => setDialog({ game: null })}>
                   <Icon name="plus" /> Add a game
@@ -402,14 +402,14 @@ export default function App() {
             </div>
           ) : (
             <>
-            {steam && !(steam.hasApiKey && steam.steamId) && games.some((g) => g.sources.some((s) => s.store === "steam")) && (
+            {steam && !steam.signedIn && !(steam.hasApiKey && steam.steamId) && games.some((g) => g.sources.some((s) => s.store === "steam")) && (
               <div className="banner">
                 <p>
-                  Only your <b>installed</b> Steam games are shown. Connect your Steam account to see every game you own,
-                  with playtime.
+                  Only your <b>installed</b> Steam games are shown. Sign in to Steam to see every game you own, your family
+                  library, playtime and achievements.
                 </p>
                 <button className="btn primary small" onClick={() => setView({ kind: "settings" })}>
-                  Connect Steam
+                  Sign in to Steam
                 </button>
               </div>
             )}

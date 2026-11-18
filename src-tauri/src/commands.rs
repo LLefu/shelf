@@ -45,7 +45,7 @@ pub async fn save_steam_settings(app: AppHandle, api_key: Option<String>, steam_
         None => secrets::get(secrets::STEAM_API_KEY)?.ok_or("Enter your Steam Web API key")?,
     };
     let id = steam::resolve_steam_id(&state.http, &key, &steam_id).await?;
-    steam::owned_games(&state.http, &key, &id).await?;
+    steam::owned_games(&state.http, steam::SteamAuth::Key(&key), &id).await?;
 
     if let Some(k) = new_key {
         secrets::set(secrets::STEAM_API_KEY, &k)?;

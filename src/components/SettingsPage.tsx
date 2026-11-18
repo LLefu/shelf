@@ -55,8 +55,8 @@ export function SettingsPage({ syncing, onSync }: Props) {
 
   const disconnect = async () => {
     const ok = await ask(
-      "Disconnect your Steam account?\n\nThe API key is removed from Windows Credential Manager. Your Steam games stay in Shelf, and installed ones are still detected.",
-      { title: "Disconnect Steam", kind: "warning", okLabel: "Disconnect" },
+      "Remove the Steam Web API key?\n\nIt's removed from Windows Credential Manager. Your Steam games stay in Shelf. If you're signed in to Steam, that keeps working as before.",
+      { title: "Remove Web API key", kind: "warning", okLabel: "Remove" },
     );
     if (!ok) return;
     try {
@@ -109,90 +109,88 @@ export function SettingsPage({ syncing, onSync }: Props) {
           <div>
             <h2>Steam</h2>
             <p className="muted">
-              {connected ? "Account connected" : "Not connected"} ·{" "}
+              {steam?.signedIn ? "Signed in" : connected ? "Connected with a Web API key" : "Not connected"} ·{" "}
               {steam?.steamInstalled ? "Steam is installed on this PC" : "Steam not found on this PC"}
             </p>
           </div>
         </header>
 
-        <p className="muted small">
-          Installed Steam games are always detected automatically. Connect your account to also see every game you own, and your
-          playtime.
-        </p>
-
-        <form
-          className="dialog-fields"
-          onSubmit={(e) => {
-            e.preventDefault();
-            save();
-          }}
-        >
-          <label>
-            Web API key
-            <input
-              type="password"
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
-              placeholder={steam?.hasApiKey ? "Saved. Leave empty to keep it" : "32-character key"}
-              autoComplete="off"
-              spellCheck={false}
-            />
-            <span className="hint">
-              Get one at{" "}
-              <a href="#" onClick={(e) => (e.preventDefault(), openUrl("https://steamcommunity.com/dev/apikey"))}>
-                steamcommunity.com/dev/apikey
-              </a>{" "}
-              (any domain name works, e.g. <code>localhost</code>). It's stored in Windows Credential Manager.
-            </span>
-          </label>
-          <label>
-            SteamID64 or profile URL
-            <input
-              value={steamId}
-              onChange={(e) => setSteamId(e.target.value)}
-              placeholder="7656119… or steamcommunity.com/id/yourname"
-              spellCheck={false}
-            />
-            <span className="hint">Your profile's "Game details" must be set to Public in Steam's privacy settings.</span>
-          </label>
-
-          {status && <p className={status.ok ? "ok" : "error"}>{status.text}</p>}
-
-          <div className="row end">
-            {connected && (
-              <button type="button" className="btn ghost danger" onClick={disconnect} disabled={busy}>
-                Disconnect
-              </button>
-            )}
-            <button
-              type="submit"
-              className="btn primary"
-              disabled={busy || !steamId.trim() || (!apiKey.trim() && !steam?.hasApiKey)}
-            >
-              {busy ? "Checking…" : connected ? "Save & sync" : "Connect"}
-            </button>
-          </div>
-        </form>
-
-        <div className="subsection">
-          <div>
-            <h3>Family library</h3>
-            <p className="muted small">
-              {steam?.signedIn
-                ? "Signed in. Games shared with you through Steam Families show up with a family icon."
-                : "Sign in to Steam to also see games shared with you through Steam Families. Scan a QR code with the Steam app, or use your password."}
-            </p>
-          </div>
+        <div className="signin-row">
+          <p className="muted small">
+            {steam?.signedIn
+              ? "Shelf sees every game you own, games shared with you through Steam Families, your playtime and achievements."
+              : "Installed Steam games are always detected. Sign in to also see every game you own, your family library, playtime and achievements. Scan a QR code with the Steam app, or use your password."}
+          </p>
           {steam?.signedIn ? (
             <button className="btn ghost" onClick={signOut} disabled={busy}>
               Sign out
             </button>
           ) : (
-            <button className="btn" onClick={() => setSigningIn(true)} disabled={busy}>
+            <button className="btn primary" onClick={() => setSigningIn(true)} disabled={busy}>
               Sign in to Steam
             </button>
           )}
         </div>
+
+        {status && <p className={status.ok ? "ok" : "error"}>{status.text}</p>}
+
+        <details className="advanced" open={!steam?.signedIn && connected ? true : undefined}>
+          <summary>Advanced: use a Web API key instead</summary>
+          <p className="muted small">
+            Optional. Without signing in, a Web API key still gets your owned games, playtime and achievements (not the family
+            library). When you're signed in, it's only used as a fallback if the sign-in stops working.
+          </p>
+          <form
+            className="dialog-fields"
+            onSubmit={(e) => {
+              e.preventDefault();
+              save();
+            }}
+          >
+            <label>
+              Web API key
+              <input
+                type="password"
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+                placeholder={steam?.hasApiKey ? "Saved. Leave empty to keep it" : "32-character key"}
+                autoComplete="off"
+                spellCheck={false}
+              />
+              <span className="hint">
+                Get one at{" "}
+                <a href="#" onClick={(e) => (e.preventDefault(), openUrl("https://steamcommunity.com/dev/apikey"))}>
+                  steamcommunity.com/dev/apikey
+                </a>{" "}
+                (any domain name works, e.g. <code>localhost</code>). Stored in Windows Credential Manager.
+              </span>
+            </label>
+            <label>
+              SteamID64 or profile URL
+              <input
+                value={steamId}
+                onChange={(e) => setSteamId(e.target.value)}
+                placeholder="7656119… or steamcommunity.com/id/yourname"
+                spellCheck={false}
+              />
+              <span className="hint">Your profile's "Game details" must be set to Public in Steam's privacy settings.</span>
+            </label>
+            <div className="row end">
+              {connected && (
+                <button type="button" className="btn ghost danger" onClick={disconnect} disabled={busy}>
+                  Remove key
+                </button>
+              )}
+              <button
+                type="submit"
+                className="btn"
+                disabled={busy || !steamId.trim() || (!apiKey.trim() && !steam?.hasApiKey)}
+              >
+                {busy ? "Checking…" : connected ? "Save & sync" : "Save key"}
+              </button>
+            </div>
+          </form>
+        </details>
       </section>
 
       <SgdbCard />

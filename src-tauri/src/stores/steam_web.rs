@@ -489,3 +489,115 @@ mod tests {
         });
     }
 }
+
+#[cfg(test)]
+mod token_live {
+    /// Checks which Steam APIs work with only the sign-in token (no Web API key).
+    /// Needs a signed-in Shelf. `cargo test token_only_apis -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn token_only_apis() {
+        tauri::async_runtime::block_on(async {
+            let c = reqwest::Client::new();
+            let token = super::access_token(&c).await.unwrap().expect("not signed in");
+            let me = super::token_steam_id(&token).unwrap();
+            let api = "https://api.steampowered.com";
+            let status = |name: &str, r: &reqwest::Response| println!("{name}: HTTP {}", r.status().as_u16());
+
+            let r = c
+                .get(format!("{api}/IPlayerService/GetOwnedGames/v1/"))
+                .query(&[("access_token", token.as_str()), ("steamid", &me), ("include_appinfo", "1"), ("include_played_free_games", "1")])
+                .send()
+                .await
+                .unwrap();
+            status("GetOwnedGames", &r);
+            let j: serde_json::Value = r.json().await.unwrap_or_default();
+            let games = j["response"]["games"].as_array().map(|a| a.len()).unwrap_or(0);
+            let with_names = j["response"]["games"].as_array().map(|a| a.iter().filter(|g| g["name"].is_string()).count()).unwrap_or(0);
+            let with_playtime = j["response"]["games"].as_array().map(|a| a.iter().filter(|g| g["playtime_forever"].as_i64().unwrap_or(0) > 0).count()).unwrap_or(0);
+            println!("  game_count={:?}, {games} games, {with_names} with names, {with_playtime} with playtime", j["response"]["game_count"]);
+
+            for appid in ["620", "4000"] {
+                let r = c
+                    .get(format!("{api}/ISteamUserStats/GetPlayerAchievements/v1/"))
+                    .query(&[("access_token", token.as_str()), ("steamid", &me), ("appid", appid)])
+                    .send()
+                    .await
+                    .unwrap();
+                status(&format!("GetPlayerAchievements {appid}"), &r);
+                let j: serde_json::Value = r.json().await.unwrap_or_default();
+                let list = j["playerstats"]["achievements"].as_array().cloned().unwrap_or_default();
+                println!("  {}/{} unlocked", list.iter().filter(|a| a["achieved"] == 1).count(), list.len());
+            }
+
+            let fam = super::family_only_apps(&c, &token, &me).await;
+            println!("Family library: {:?}", fam.map(|f| f.map(|v| v.len())));
+            let played = super::played_times(&c, &token).await;
+            println!("ClientGetLastPlayedTimes: {:?} games", played.map(|p| p.len()));
+        });
+    }
+}
+
+
+#[derive(Deserialize)]
+struct AchievementsProgress {
+    #[serde(default)]
+    achievement_progress: Vec<AppProgress>,
+}
+
+#[derive(Deserialize)]
+struct AppProgress {
+    appid: u32,
+    #[serde(default)]
+    unlocked: i64,
+    #[serde(default)]
+    total: i64,
+}
+
+/// (unlocked, total) achievements for many games in one call (what Steam's own library uses).
+/// Games without achievements come back with total 0.
+pub async fn achievements_progress(
+    client: &reqwest::Client,
+    token: &str,
+    steam_id: &str,
+    appids: &[u32],
+) -> Result<std::collections::HashMap<u32, (i64, i64)>> {
+    let mut out = std::collections::HashMap::new();
+    for chunk in appids.chunks(50) {
+        let mut form: Vec<(String, String)> = vec![
+            ("access_token".into(), token.into()),
+            ("steamid".into(), steam_id.into()),
+            ("language".into(), "english".into()),
+        ];
+        form.extend(chunk.iter().enumerate().map(|(i, id)| (format!("appids[{i}]"), id.to_string())));
+        let resp = client
+            .post(format!("{API}/IPlayerService/GetAchievementsProgress/v1/"))
+            .form(&form)
+            .send()
+            .await
+            .map_err(|e| Error(e.to_string()))?;
+        if !resp.status().is_success() {
+            return Err(format!("Steam API returned HTTP {}", resp.status().as_u16()).into());
+        }
+        let r: Envelope<AchievementsProgress> = resp.json().await.map_err(|e| Error(e.to_string()))?;
+        out.extend(r.response.achievement_progress.into_iter().map(|p| (p.appid, (p.unlocked, p.total))));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod progress_live {
+    /// `cargo test achievements_progress_live -- --ignored --nocapture` (needs a signed-in Shelf)
+    #[test]
+    #[ignore]
+    fn achievements_progress_live() {
+        tauri::async_runtime::block_on(async {
+            let c = reqwest::Client::new();
+            let token = super::access_token(&c).await.unwrap().expect("not signed in");
+            let me = super::token_steam_id(&token).unwrap();
+            let p = super::achievements_progress(&c, &token, &me, &[620, 4000, 105600]).await.unwrap();
+            println!("{p:?}");
+            assert_eq!(p.len(), 3);
+        });
+    }
+}

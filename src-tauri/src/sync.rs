@@ -54,15 +54,36 @@ async fn sync_steam(app: &AppHandle) -> Result<(usize, usize, Option<Error>)> {
         None => Vec::new(),
     };
 
-    let steam_id = library::get_setting(&state.conn(), STEAM_ID_SETTING)?;
-    let key = secrets::get(secrets::STEAM_API_KEY)?;
-    let (owned, api_error) = match (key, steam_id.clone()) {
-        (Some(key), Some(id)) => match steam::owned_games(&state.http, &key, &id).await {
-            Ok(games) => (Some(games), None),
-            Err(e) => (None, Some(e)),
-        },
-        _ => (None, None),
+    // Signing in is the main way in; the Web API key (+ SteamID setting) is an optional fallback.
+    let (token, token_error) = match steam_web::access_token(&state.http).await {
+        Ok(t) => (t, None),
+        Err(e) => (None, Some(e)),
     };
+    let key = secrets::get(secrets::STEAM_API_KEY)?;
+    let steam_id = token
+        .as_deref()
+        .and_then(steam_web::token_steam_id)
+        .or(library::get_setting(&state.conn(), STEAM_ID_SETTING)?);
+
+    let mut owned = None;
+    let mut api_error = token_error;
+    if let (Some(t), Some(id)) = (&token, &steam_id) {
+        match steam::owned_games(&state.http, steam::SteamAuth::Token(t), id).await {
+            Ok(games) => owned = Some(games),
+            Err(e) => api_error = Some(e),
+        }
+    }
+    if owned.is_none() {
+        if let (Some(k), Some(id)) = (&key, &steam_id) {
+            match steam::owned_games(&state.http, steam::SteamAuth::Key(k), id).await {
+                Ok(games) => {
+                    owned = Some(games);
+                    api_error = None; // the fallback worked
+                }
+                Err(e) => api_error = api_error.or(Some(e)),
+            }
+        }
+    }
 
     // No Steam on this PC and no account configured: nothing to do.
     if root.is_none() && owned.is_none() {
@@ -70,8 +91,8 @@ async fn sync_steam(app: &AppHandle) -> Result<(usize, usize, Option<Error>)> {
     }
 
     // Family library (only when signed in to Steam). Failures leave borrowed games as they are.
-    let (family, family_error) = match (&steam_id, &owned) {
-        (Some(id), Some(owned)) => match family_games(&state, id, owned).await {
+    let (family, family_error) = match (&token, &steam_id, &owned) {
+        (Some(t), Some(id), Some(owned)) => match family_games(&state, t, id, owned).await {
             Ok(f) => (f, None),
             Err(e) => (None, Some(e)),
         },
@@ -104,14 +125,15 @@ async fn sync_steam(app: &AppHandle) -> Result<(usize, usize, Option<Error>)> {
 /// Borrowed games with your own playtime, or `None` when not signed in / not in a family.
 async fn family_games(
     state: &AppState,
+    token: &str,
     steam_id: &str,
     owned: &[steam::OwnedGame],
 ) -> Result<Option<Vec<steam::OwnedGame>>> {
-    let Some(token) = steam_web::access_token(&state.http).await? else { return Ok(None) };
-    let Some(shared) = steam_web::family_only_apps(&state.http, &token, steam_id).await? else { return Ok(None) };
+
+    let Some(shared) = steam_web::family_only_apps(&state.http, token, steam_id).await? else { return Ok(None) };
     let mine = steam_web::owned_set(owned);
     // Playtime for borrowed games isn't in the owned-games list; this call covers every game you've played.
-    let played: HashMap<u32, (i64, Option<i64>)> = steam_web::played_times(&state.http, &token)
+    let played: HashMap<u32, (i64, Option<i64>)> = steam_web::played_times(&state.http, token)
         .await
         .unwrap_or_default()
         .into_iter()
@@ -179,11 +201,6 @@ fn spawn_achievements_fetch(app: AppHandle) {
 
 async fn fetch_achievements(app: &AppHandle) -> Result<()> {
     let state = app.state::<AppState>();
-    let (Some(key), Some(steam_id)) =
-        (secrets::get(secrets::STEAM_API_KEY)?, library::get_setting(&state.conn(), STEAM_ID_SETTING)?)
-    else {
-        return Ok(());
-    };
     // Only played games can have unlocked achievements; re-check when played again since the last check.
     let todo: Vec<(i64, String)> = {
         let conn = state.conn();
@@ -193,6 +210,36 @@ async fn fetch_achievements(app: &AppHandle) -> Result<()> {
                AND (ach_checked_at IS NULL OR COALESCE(store_last_played, 0) > ach_checked_at)",
         )?;
         stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+    };
+    if todo.is_empty() {
+        return Ok(());
+    }
+    let save = |source_id: i64, unlocked: i64, total: i64| {
+        let _ = state.conn().execute(
+            "UPDATE game_source SET ach_unlocked = ?2, ach_total = ?3, ach_checked_at = ?4 WHERE id = ?1",
+            params![source_id, unlocked, total, now()],
+        );
+    };
+
+    // Signed in: one batched request per 50 games.
+    if let Some(token) = steam_web::access_token(&state.http).await.ok().flatten() {
+        if let Some(steam_id) = steam_web::token_steam_id(&token) {
+            let appids: Vec<u32> = todo.iter().filter_map(|(_, a)| a.parse().ok()).collect();
+            if let Ok(progress) = steam_web::achievements_progress(&state.http, &token, &steam_id, &appids).await {
+                for (source_id, appid) in &todo {
+                    let (unlocked, total) = appid.parse().ok().and_then(|id: u32| progress.get(&id).copied()).unwrap_or((0, 0));
+                    save(*source_id, unlocked, total);
+                }
+                return Ok(());
+            }
+        }
+    }
+
+    // Fallback: Web API key, one request per game.
+    let (Some(key), Some(steam_id)) =
+        (secrets::get(secrets::STEAM_API_KEY)?, library::get_setting(&state.conn(), STEAM_ID_SETTING)?)
+    else {
+        return Ok(());
     };
     let client = state.http.clone();
     let mut done = 0;
@@ -205,10 +252,7 @@ async fn fetch_achievements(app: &AppHandle) -> Result<()> {
     while let Some((source_id, result)) = results.next().await {
         // On errors (rate limit, network) leave it unchecked so the next sync retries.
         if let Ok((unlocked, total)) = result {
-            let _ = state.conn().execute(
-                "UPDATE game_source SET ach_unlocked = ?2, ach_total = ?3, ach_checked_at = ?4 WHERE id = ?1",
-                params![source_id, unlocked, total, now()],
-            );
+            save(source_id, unlocked, total);
         }
         done += 1;
         if done % 25 == 0 {
