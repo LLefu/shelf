@@ -1025,3 +1025,66 @@ select {
   display: block;
   margin-top: 2px;
 }
+
+/* ---------- Steam sign-in ---------- */
+
+.dialog.login {
+  width: min(400px, calc(100vw - 40px));
+}
+.login-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.login-tabs {
+  margin: 16px 22px 0;
+}
+.login-tabs button {
+  flex: 1;
+}
+.login-body {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+  padding: 20px 22px 24px;
+}
+.qr-box {
+  display: grid;
+  place-items: center;
+  align-self: center;
+  width: 236px;
+  height: 236px;
+  border-radius: 12px;
+  background: #fff;
+}
+.qr-box img {
+  display: block;
+  width: 220px;
+  height: 220px;
+  image-rendering: pixelated;
+}
+.qr-box .spinner {
+  border-color: #ccc;
+  border-top-color: var(--accent);
+}
+.center {
+  text-align: center;
+}
+.code-input {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 22px !important;
+  letter-spacing: 6px;
+  text-align: center;
+  height: 50px !important;
+}
+.login-wait {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 24px 0;
+}
+.login-body .btn.primary {
+  width: 100%;
+}

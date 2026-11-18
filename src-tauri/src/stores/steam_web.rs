@@ -1,133 +1,306 @@
 //! Steam features that need a signed-in session instead of a Web API key: the family library
 //! and playtime for games borrowed through Steam Families.
 //!
-//! The user signs in on Steam's own login page in a Shelf window; Shelf never sees the password.
-//! Afterwards the session lives in the webview's cookie store, and Shelf derives a short-lived
-//! web API token from it (refreshed silently by loading a Steam page when it expires).
+//! Sign-in uses Steam's own authentication API (the one the Steam app and other clients use),
+//! all inside Shelf's UI: scan a QR code with the Steam mobile app, or enter username + password
+//! (encrypted with Steam's RSA key, sent only to Steam, never stored) plus a Steam Guard code.
+//! Steam hands back a long-lived refresh token (stored in Credential Manager) that Shelf uses to
+//! get short-lived access tokens for API calls.
 
 use crate::error::{Error, Result};
 use crate::secrets;
 use base64::Engine;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
-use std::time::Duration;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
-const STORE: &str = "https://store.steampowered.com/";
 const API: &str = "https://api.steampowered.com";
-const LOGIN_WINDOW: &str = "steam-login";
-const REFRESH_WINDOW: &str = "steam-refresh";
+const AUTH: &str = "https://api.steampowered.com/IAuthenticationService";
+/// EAuthTokenPlatformType: web browser tokens work for the store/family web APIs.
+const PLATFORM_WEB: &str = "2";
+const DEVICE_NAME: &str = "Shelf";
 
 // ---------- tokens ----------
 
-/// The `exp` claim of a JWT (unix seconds), without verifying it.
-fn jwt_exp(token: &str) -> Option<i64> {
+fn jwt_claims(token: &str) -> Option<Value> {
     let payload = token.split('.').nth(1)?;
     let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok()?;
-    serde_json::from_slice::<Value>(&bytes).ok()?.get("exp")?.as_i64()
+    serde_json::from_slice(&bytes).ok()
 }
 
 fn is_fresh(token: &str) -> bool {
-    jwt_exp(token).is_some_and(|exp| exp > crate::db::now() + 60)
+    jwt_claims(token).and_then(|c| c.get("exp")?.as_i64()).is_some_and(|exp| exp > crate::db::now() + 60)
 }
 
-/// The access token inside the `steamLoginSecure` cookie (`<steamid>||<jwt>`).
-fn token_from_cookie(value: &str) -> Option<String> {
-    let decoded = value.replace("%7C", "|").replace("%7c", "|");
-    let token = decoded.split("||").nth(1)?.to_string();
-    is_fresh(&token).then_some(token)
+/// The SteamID64 a token belongs to.
+pub fn token_steam_id(token: &str) -> Option<String> {
+    jwt_claims(token)?.get("sub")?.as_str().map(str::to_string)
 }
 
-/// A fresh token from the webview's Steam session, if there is one.
-fn token_from_window(window: &WebviewWindow) -> Option<String> {
-    let url = tauri::Url::parse(STORE).ok()?;
-    let cookies = window.cookies_for_url(url).ok()?;
-    cookies.iter().find(|c| c.name() == "steamLoginSecure").and_then(|c| token_from_cookie(c.value()))
+pub fn is_signed_in() -> Result<bool> {
+    Ok(secrets::get(secrets::STEAM_REFRESH_TOKEN)?.is_some())
 }
 
-/// Returns a valid token: the stored one, or a silently refreshed one from the Steam session.
-pub async fn access_token(app: &AppHandle) -> Result<Option<String>> {
+/// A valid access token, renewed from the refresh token when needed. `None` when not signed in.
+pub async fn access_token(client: &reqwest::Client) -> Result<Option<String>> {
     if let Some(t) = secrets::get(secrets::STEAM_WEB_TOKEN)? {
         if is_fresh(&t) {
             return Ok(Some(t));
         }
-    } else {
-        return Ok(None); // never signed in
     }
-    // Expired: load a Steam page in a hidden window. Steam renews the session from its refresh cookie.
-    let window = match app.get_webview_window(REFRESH_WINDOW) {
-        Some(w) => w,
-        None => WebviewWindowBuilder::new(app, REFRESH_WINDOW, WebviewUrl::External(STORE.parse().unwrap()))
-            .visible(false)
-            .build()?,
-    };
-    let mut token = None;
-    for _ in 0..20 {
-        tokio::time::sleep(Duration::from_millis(750)).await;
-        let w = window.clone();
-        if let Some(t) = tauri::async_runtime::spawn_blocking(move || token_from_window(&w)).await.ok().flatten() {
-            token = Some(t);
-            break;
-        }
+    let Some(refresh) = secrets::get(secrets::STEAM_REFRESH_TOKEN)? else { return Ok(None) };
+    if !is_fresh(&refresh) {
+        return Err("Your Steam sign-in expired. Sign in again in Settings.".into());
     }
-    let _ = window.destroy();
-    match token {
-        Some(t) => {
-            secrets::set(secrets::STEAM_WEB_TOKEN, &t)?;
-            Ok(Some(t))
-        }
-        None => Err("Your Steam sign-in expired. Sign in again in Settings to keep your family library up to date.".into()),
-    }
+    let steam_id = token_steam_id(&refresh).ok_or("Invalid Steam sign-in, sign in again in Settings")?;
+    let r: GenerateToken = post(client, "GenerateAccessTokenForApp", &[("refresh_token", &refresh), ("steamid", &steam_id)])
+        .await
+        .map_err(|_| Error("Couldn't renew your Steam sign-in. Sign in again in Settings.".into()))?;
+    let token = r.access_token.ok_or("Couldn't renew your Steam sign-in. Sign in again in Settings.")?;
+    secrets::set(secrets::STEAM_WEB_TOKEN, &token)?;
+    Ok(Some(token))
 }
 
-/// Opens Steam's login page and waits until the user has signed in (or closed the window).
-pub async fn sign_in(app: &AppHandle) -> Result<()> {
-    if let Some(w) = app.get_webview_window(LOGIN_WINDOW) {
-        let _ = w.set_focus();
-        return Err("The Steam sign-in window is already open".into());
-    }
-    let url = format!("{STORE}login/?redir=&redir_ssl=1");
-    let window = WebviewWindowBuilder::new(app, LOGIN_WINDOW, WebviewUrl::External(url.parse().unwrap()))
-        .title("Sign in to Steam")
-        .inner_size(520.0, 760.0)
-        .center()
-        .build()?;
-    // Up to 10 minutes to sign in (2FA included).
-    for _ in 0..600 {
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        let Some(w) = app.get_webview_window(LOGIN_WINDOW) else {
-            return Err("Sign-in cancelled".into());
-        };
-        if let Some(token) = tauri::async_runtime::spawn_blocking(move || token_from_window(&w)).await.ok().flatten() {
-            secrets::set(secrets::STEAM_WEB_TOKEN, &token)?;
-            let _ = window.destroy();
-            return Ok(());
-        }
-    }
-    let _ = window.destroy();
-    Err("Sign-in timed out".into())
-}
-
-/// Forgets the token and Steam's cookies in Shelf's webview.
-pub async fn sign_out(app: &AppHandle) -> Result<()> {
+pub fn sign_out() -> Result<()> {
     secrets::delete(secrets::STEAM_WEB_TOKEN)?;
-    if let Some(main) = app.get_webview_window("main") {
-        let _ = tauri::async_runtime::spawn_blocking(move || {
-            // Clears all browsing data of the webview profile; Shelf itself keeps nothing in it.
-            main.clear_all_browsing_data()
-        })
-        .await;
-    }
-    Ok(())
+    secrets::delete(secrets::STEAM_REFRESH_TOKEN)
 }
 
-// ---------- family library ----------
+// ---------- sign-in ----------
+
+#[derive(Deserialize)]
+struct GenerateToken {
+    access_token: Option<String>,
+}
 
 #[derive(Deserialize)]
 struct Envelope<T> {
     response: T,
 }
+
+/// POSTs to an IAuthenticationService method. Steam reports failures in the `x-eresult` header.
+async fn post<T: serde::de::DeserializeOwned>(client: &reqwest::Client, method: &str, form: &[(&str, &str)]) -> Result<T> {
+    let resp = client
+        .post(format!("{AUTH}/{method}/v1/"))
+        .form(form)
+        .send()
+        .await
+        .map_err(|e| Error(format!("Couldn't reach Steam: {e}")))?;
+    let eresult: i64 = resp.headers().get("x-eresult").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()).unwrap_or(1);
+    if eresult != 1 {
+        return Err(eresult_message(eresult).into());
+    }
+    if !resp.status().is_success() {
+        return Err(format!("Steam returned HTTP {}", resp.status().as_u16()).into());
+    }
+    resp.json::<Envelope<T>>().await.map(|e| e.response).map_err(|e| Error(format!("Unexpected response from Steam: {e}")))
+}
+
+fn eresult_message(code: i64) -> String {
+    match code {
+        5 => "Wrong username or password.".into(),
+        9 => "The sign-in request expired. Try again.".into(),
+        27 | 29 => "This sign-in was cancelled or timed out. Try again.".into(),
+        63 | 65 | 88 => "That Steam Guard code isn't right. Try again.".into(),
+        84 | 87 => "Too many sign-in attempts. Wait a bit and try again.".into(),
+        c => format!("Steam couldn't sign you in (error {c})."),
+    }
+}
+
+/// How Steam wants the sign-in confirmed (EAuthSessionGuardType).
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Guard {
+    None,
+    EmailCode,
+    DeviceCode,
+    DeviceConfirmation,
+    EmailConfirmation,
+}
+
+impl Guard {
+    fn from_type(t: i64) -> Option<Self> {
+        Some(match t {
+            1 => Guard::None,
+            2 => Guard::EmailCode,
+            3 => Guard::DeviceCode,
+            4 => Guard::DeviceConfirmation,
+            5 => Guard::EmailConfirmation,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct Confirmation {
+    confirmation_type: i64,
+    #[serde(default)]
+    associated_message: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct BeginResponse {
+    client_id: Value,
+    request_id: String,
+    #[serde(default)]
+    interval: Option<f64>,
+    #[serde(default)]
+    challenge_url: Option<String>,
+    #[serde(default)]
+    steamid: Option<Value>,
+    #[serde(default)]
+    allowed_confirmations: Vec<Confirmation>,
+}
+
+/// A sign-in in progress; the UI polls it until Steam confirms.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoginSession {
+    pub client_id: String,
+    pub request_id: String,
+    pub interval_ms: u64,
+    /// QR sign-in: the URL to show as a QR code.
+    pub challenge_url: Option<String>,
+    /// Password sign-in: whose account it is and how to confirm it (best option first).
+    pub steam_id: Option<String>,
+    pub guards: Vec<Guard>,
+    /// E.g. the email domain the code was sent to.
+    pub guard_hint: Option<String>,
+}
+
+fn json_string(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+impl From<BeginResponse> for LoginSession {
+    fn from(r: BeginResponse) -> Self {
+        LoginSession {
+            client_id: json_string(&r.client_id),
+            request_id: r.request_id,
+            interval_ms: (r.interval.unwrap_or(5.0).clamp(1.0, 10.0) * 1000.0) as u64,
+            challenge_url: r.challenge_url,
+            steam_id: r.steamid.as_ref().map(json_string),
+            guard_hint: r.allowed_confirmations.iter().find_map(|c| c.associated_message.clone()).filter(|m| !m.is_empty()),
+            guards: r.allowed_confirmations.iter().filter_map(|c| Guard::from_type(c.confirmation_type)).collect(),
+        }
+    }
+}
+
+pub async fn begin_qr(client: &reqwest::Client) -> Result<LoginSession> {
+    let r: BeginResponse =
+        post(client, "BeginAuthSessionViaQR", &[("device_friendly_name", DEVICE_NAME), ("platform_type", PLATFORM_WEB)]).await?;
+    Ok(r.into())
+}
+
+#[derive(Deserialize)]
+struct RsaKey {
+    publickey_mod: String,
+    publickey_exp: String,
+    timestamp: Value,
+}
+
+pub async fn begin_password(client: &reqwest::Client, account: &str, password: &str) -> Result<LoginSession> {
+    let account = account.trim();
+    if account.is_empty() || password.is_empty() {
+        return Err("Enter your Steam username and password".into());
+    }
+    let key: RsaKey = {
+        let resp = client
+            .get(format!("{AUTH}/GetPasswordRSAPublicKey/v1/"))
+            .query(&[("account_name", account)])
+            .send()
+            .await
+            .map_err(|e| Error(format!("Couldn't reach Steam: {e}")))?;
+        resp.json::<Envelope<RsaKey>>().await.map(|e| e.response).map_err(|_| Error("Wrong username or password.".into()))?
+    };
+    let encrypted = encrypt_password(&key.publickey_mod, &key.publickey_exp, password)?;
+    let timestamp = json_string(&key.timestamp);
+    let r: BeginResponse = post(
+        client,
+        "BeginAuthSessionViaCredentials",
+        &[
+            ("account_name", account),
+            ("encrypted_password", &encrypted),
+            ("encryption_timestamp", &timestamp),
+            ("remember_login", "true"),
+            ("persistence", "1"),
+            ("website_id", "Store"),
+            ("device_friendly_name", DEVICE_NAME),
+            ("platform_type", PLATFORM_WEB),
+        ],
+    )
+    .await?;
+    Ok(r.into())
+}
+
+/// RSA (PKCS#1 v1.5) encryption of the password with Steam's per-account public key, base64'd.
+fn encrypt_password(modulus_hex: &str, exponent_hex: &str, password: &str) -> Result<String> {
+    use rsa::{BigUint, Pkcs1v15Encrypt, RsaPublicKey};
+    let n = BigUint::parse_bytes(modulus_hex.as_bytes(), 16).ok_or("Steam sent an invalid key")?;
+    let e = BigUint::parse_bytes(exponent_hex.as_bytes(), 16).ok_or("Steam sent an invalid key")?;
+    let key = RsaPublicKey::new(n, e).map_err(|_| Error("Steam sent an invalid key".into()))?;
+    let encrypted = key
+        .encrypt(&mut rand::thread_rng(), Pkcs1v15Encrypt, password.as_bytes())
+        .map_err(|_| Error("Couldn't encrypt the password".into()))?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(encrypted))
+}
+
+pub async fn submit_code(client: &reqwest::Client, client_id: &str, steam_id: &str, code: &str, guard: Guard) -> Result<()> {
+    let code_type = match guard {
+        Guard::EmailCode => "2",
+        Guard::DeviceCode => "3",
+        _ => return Err("This sign-in doesn't use a code".into()),
+    };
+    let _: Value = post(
+        client,
+        "UpdateAuthSessionWithSteamGuardCode",
+        &[("client_id", client_id), ("steamid", steam_id), ("code", code.trim()), ("code_type", code_type)],
+    )
+    .await?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct PollResponse {
+    #[serde(default)]
+    refresh_token: Option<String>,
+    #[serde(default)]
+    access_token: Option<String>,
+    #[serde(default)]
+    new_challenge_url: Option<String>,
+    #[serde(default)]
+    account_name: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum PollResult {
+    /// Not confirmed yet. A QR code may have been replaced by a new one.
+    Pending { challenge_url: Option<String> },
+    /// Signed in; tokens are stored.
+    Done { steam_id: String, account_name: Option<String> },
+}
+
+pub async fn poll(client: &reqwest::Client, client_id: &str, request_id: &str) -> Result<PollResult> {
+    let r: PollResponse = post(client, "PollAuthSessionStatus", &[("client_id", client_id), ("request_id", request_id)]).await?;
+    match r.refresh_token {
+        Some(refresh) => {
+            let steam_id = token_steam_id(&refresh).ok_or("Steam sent an invalid sign-in token")?;
+            secrets::set(secrets::STEAM_REFRESH_TOKEN, &refresh)?;
+            match r.access_token {
+                Some(a) => secrets::set(secrets::STEAM_WEB_TOKEN, &a)?,
+                None => secrets::delete(secrets::STEAM_WEB_TOKEN)?,
+            }
+            Ok(PollResult::Done { steam_id, account_name: r.account_name })
+        }
+        None => Ok(PollResult::Pending { challenge_url: r.new_challenge_url }),
+    }
+}
+
+// ---------- family library ----------
 
 #[derive(Deserialize)]
 struct FamilyGroupForUser {
@@ -159,22 +332,22 @@ pub struct FamilyApp {
     pub name: String,
 }
 
-fn as_string(v: &Value) -> Option<String> {
-    match v {
-        Value::String(s) => Some(s.clone()),
-        Value::Number(n) => Some(n.to_string()),
-        _ => None,
-    }
-}
-
 async fn get<T: serde::de::DeserializeOwned>(client: &reqwest::Client, path: &str, query: &[(&str, &str)]) -> Result<T> {
     let resp = client.get(format!("{API}{path}")).query(query).send().await.map_err(|e| Error(e.to_string()))?;
     match resp.status().as_u16() {
         200 => {}
-        401 | 403 => return Err("Steam rejected the sign-in token. Sign in to Steam again in Settings.".into()),
+        401 | 403 => return Err("Steam rejected the sign-in. Sign in to Steam again in Settings.".into()),
         code => return Err(format!("Steam API returned HTTP {code}").into()),
     }
     resp.json::<Envelope<T>>().await.map(|e| e.response).map_err(|e| Error(format!("Unexpected response from Steam: {e}")))
+}
+
+fn shared_with_me(apps: Vec<SharedApp>, steam_id: &str) -> Vec<FamilyApp> {
+    apps.into_iter()
+        .filter(|a| a.exclude_reason.unwrap_or(0) == 0)
+        .filter(|a| !a.owner_steamids.iter().map(json_string).any(|o| o == steam_id))
+        .map(|a| FamilyApp { name: a.name.unwrap_or_else(|| format!("Steam app {}", a.appid)), appid: a.appid })
+        .collect()
 }
 
 /// Games shared with you through Steam Families that you don't own yourself.
@@ -186,7 +359,7 @@ pub async fn family_only_apps(client: &reqwest::Client, token: &str, steam_id: &
         &[("access_token", token), ("steamid", steam_id)],
     )
     .await?;
-    let Some(group_id) = group.family_groupid.as_ref().and_then(as_string).filter(|g| g != "0") else {
+    let Some(group_id) = group.family_groupid.as_ref().map(json_string).filter(|g| g != "0" && g != "null") else {
         return Ok(None);
     };
     if group.is_not_member_of_any_group {
@@ -207,15 +380,7 @@ pub async fn family_only_apps(client: &reqwest::Client, token: &str, steam_id: &
         ],
     )
     .await?;
-    Ok(Some(
-        shared
-            .apps
-            .into_iter()
-            .filter(|a| a.exclude_reason.unwrap_or(0) == 0)
-            .filter(|a| !a.owner_steamids.iter().filter_map(as_string).any(|o| o == steam_id))
-            .map(|a| FamilyApp { name: a.name.unwrap_or_else(|| format!("Steam app {}", a.appid)), appid: a.appid })
-            .collect(),
-    ))
+    Ok(Some(shared_with_me(shared.apps, steam_id)))
 }
 
 #[derive(Deserialize)]
@@ -252,22 +417,55 @@ pub fn owned_set(owned: &[crate::stores::steam::OwnedGame]) -> HashSet<u32> {
 mod tests {
     use super::*;
 
-    fn jwt(exp: i64) -> String {
+    fn jwt(sub: &str, exp: i64) -> String {
         let enc = |s: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(s);
-        format!("{}.{}.sig", enc(r#"{"alg":"EdDSA"}"#), enc(&format!(r#"{{"sub":"7656","exp":{exp}}}"#)))
+        format!("{}.{}.sig", enc(r#"{"alg":"EdDSA"}"#), enc(&format!(r#"{{"sub":"{sub}","exp":{exp}}}"#)))
     }
 
     #[test]
-    fn reads_token_from_cookie() {
-        let fresh = jwt(crate::db::now() + 3600);
-        assert_eq!(token_from_cookie(&format!("76561198000000000%7C%7C{fresh}")), Some(fresh.clone()));
-        assert_eq!(token_from_cookie(&format!("76561198000000000||{fresh}")), Some(fresh));
-        assert_eq!(token_from_cookie(&format!("76561198000000000%7C%7C{}", jwt(1000))), None, "expired");
-        assert_eq!(token_from_cookie("garbage"), None);
+    fn token_claims() {
+        let t = jwt("76561198000000001", crate::db::now() + 3600);
+        assert!(is_fresh(&t));
+        assert_eq!(token_steam_id(&t).as_deref(), Some("76561198000000001"));
+        assert!(!is_fresh(&jwt("1", 1000)));
+        assert!(!is_fresh("garbage"));
     }
 
     #[test]
-    fn parses_family_responses() {
+    fn parses_login_responses() {
+        let qr: Envelope<BeginResponse> = serde_json::from_str(
+            r#"{"response":{"client_id":"10884461963128265546","challenge_url":"https://s.team/q/1/10884461963128265546",
+                "request_id":"AiCG4DiayuD3/b1EAlN+aw==","interval":5,"allowed_confirmations":[{"confirmation_type":4},{"confirmation_type":3}],"version":1}}"#,
+        )
+        .unwrap();
+        let s: LoginSession = qr.response.into();
+        assert_eq!(s.client_id, "10884461963128265546");
+        assert_eq!(s.interval_ms, 5000);
+        assert_eq!(s.guards, vec![Guard::DeviceConfirmation, Guard::DeviceCode]);
+
+        let pw: Envelope<BeginResponse> = serde_json::from_str(
+            r#"{"response":{"client_id":"1","request_id":"x","interval":0.1,"steamid":"76561198000000001",
+                "allowed_confirmations":[{"confirmation_type":2,"associated_message":"gmail.com"}]}}"#,
+        )
+        .unwrap();
+        let s: LoginSession = pw.response.into();
+        assert_eq!(s.interval_ms, 1000, "interval is clamped");
+        assert_eq!((s.steam_id.as_deref(), s.guard_hint.as_deref()), (Some("76561198000000001"), Some("gmail.com")));
+    }
+
+    #[test]
+    fn encrypts_with_steam_style_key() {
+        use rsa::traits::PublicKeyParts;
+        let private = rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 1024).unwrap();
+        let public = rsa::RsaPublicKey::from(&private);
+        let enc = encrypt_password(&public.n().to_str_radix(16), &public.e().to_str_radix(16), "hunter2").unwrap();
+        let bytes = base64::engine::general_purpose::STANDARD.decode(enc).unwrap();
+        let plain = private.decrypt(rsa::Pkcs1v15Encrypt, &bytes).unwrap();
+        assert_eq!(plain, b"hunter2");
+    }
+
+    #[test]
+    fn family_filtering() {
         let apps: Envelope<SharedApps> = serde_json::from_str(
             r#"{"response":{"apps":[
                 {"appid":10,"owner_steamids":["76561198000000001"],"name":"Borrowed","exclude_reason":0},
@@ -275,19 +473,19 @@ mod tests {
                 {"appid":30,"owner_steamids":[76561198000000001],"name":"Excluded","exclude_reason":3}]}}"#,
         )
         .unwrap();
-        let me = "76561198211588015";
-        let family: Vec<u32> = apps
-            .response
-            .apps
-            .into_iter()
-            .filter(|a| a.exclude_reason.unwrap_or(0) == 0)
-            .filter(|a| !a.owner_steamids.iter().filter_map(as_string).any(|o| o == me))
-            .map(|a| a.appid)
-            .collect();
+        let family: Vec<u32> = shared_with_me(apps.response.apps, "76561198211588015").into_iter().map(|a| a.appid).collect();
         assert_eq!(family, vec![10]);
+    }
 
-        let group: Envelope<FamilyGroupForUser> =
-            serde_json::from_str(r#"{"response":{"family_groupid":"12345","is_not_member_of_any_group":false}}"#).unwrap();
-        assert_eq!(group.response.family_groupid.as_ref().and_then(as_string).as_deref(), Some("12345"));
+    /// Starts (and abandons) a real QR sign-in: `cargo test qr_live -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn qr_live() {
+        tauri::async_runtime::block_on(async {
+            let c = reqwest::Client::new();
+            let s = begin_qr(&c).await.unwrap();
+            println!("QR: {:?} every {}ms", s.challenge_url, s.interval_ms);
+            println!("poll: {:?}", poll(&c, &s.client_id, &s.request_id).await);
+        });
     }
 }

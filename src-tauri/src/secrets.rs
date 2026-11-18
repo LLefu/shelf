@@ -90,8 +90,9 @@ mod imp {
 
 pub const STEAM_API_KEY: &str = "steam_api_key";
 pub const SGDB_API_KEY: &str = "sgdb_api_key";
-/// Short-lived Steam web token from the signed-in session (family library).
+/// Steam sign-in (family library): short-lived access token, and the long-lived refresh token.
 pub const STEAM_WEB_TOKEN: &str = "steam_web_token";
+pub const STEAM_REFRESH_TOKEN: &str = "steam_refresh_token";
 
 pub fn get(name: &str) -> Result<Option<String>> {
     imp::get(name)

@@ -71,7 +71,7 @@ async fn sync_steam(app: &AppHandle) -> Result<(usize, usize, Option<Error>)> {
 
     // Family library (only when signed in to Steam). Failures leave borrowed games as they are.
     let (family, family_error) = match (&steam_id, &owned) {
-        (Some(id), Some(owned)) => match family_games(app, &state, id, owned).await {
+        (Some(id), Some(owned)) => match family_games(&state, id, owned).await {
             Ok(f) => (f, None),
             Err(e) => (None, Some(e)),
         },
@@ -103,12 +103,11 @@ async fn sync_steam(app: &AppHandle) -> Result<(usize, usize, Option<Error>)> {
 
 /// Borrowed games with your own playtime, or `None` when not signed in / not in a family.
 async fn family_games(
-    app: &AppHandle,
     state: &AppState,
     steam_id: &str,
     owned: &[steam::OwnedGame],
 ) -> Result<Option<Vec<steam::OwnedGame>>> {
-    let Some(token) = steam_web::access_token(app).await? else { return Ok(None) };
+    let Some(token) = steam_web::access_token(&state.http).await? else { return Ok(None) };
     let Some(shared) = steam_web::family_only_apps(&state.http, &token, steam_id).await? else { return Ok(None) };
     let mine = steam_web::owned_set(owned);
     // Playtime for borrowed games isn't in the owned-games list; this call covers every game you've played.

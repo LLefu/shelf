@@ -25,7 +25,7 @@ fn steam_settings(state: &AppState) -> Result<SteamSettings> {
         has_api_key: secrets::get(secrets::STEAM_API_KEY)?.is_some(),
         steam_id: library::get_setting(&state.conn(), crate::sync::STEAM_ID_SETTING)?,
         steam_installed: steam::steam_root().is_some(),
-        signed_in: secrets::get(secrets::STEAM_WEB_TOKEN)?.is_some(),
+        signed_in: crate::stores::steam_web::is_signed_in()?,
     })
 }
 
@@ -252,20 +252,53 @@ pub fn set_setting(state: State<AppState>, key: String, value: String) -> Result
     library::set_setting(&state.conn(), &key, &value)
 }
 
-/// Opens Steam's login page in a Shelf window; resolves once signed in.
-#[tauri::command]
-pub async fn steam_sign_in(app: AppHandle) -> Result<SteamSettings> {
-    crate::stores::steam_web::sign_in(&app).await?;
-    steam_settings(&app.state::<AppState>())
-}
-
-#[tauri::command]
-pub async fn steam_sign_out(app: AppHandle) -> Result<SteamSettings> {
-    crate::stores::steam_web::sign_out(&app).await?;
-    steam_settings(&app.state::<AppState>())
-}
-
 #[tauri::command]
 pub fn quit_app(app: AppHandle) {
     app.exit(0);
+}
+
+// ---------- Steam sign-in (in-app, via Steam's authentication API) ----------
+
+use crate::stores::steam_web::{self, Guard, LoginSession, PollResult};
+
+#[tauri::command]
+pub async fn steam_login_qr(app: AppHandle) -> Result<LoginSession> {
+    steam_web::begin_qr(&app.state::<AppState>().http).await
+}
+
+/// The password is encrypted with Steam's key and sent to Steam only; it's never stored.
+#[tauri::command]
+pub async fn steam_login_password(app: AppHandle, account: String, password: String) -> Result<LoginSession> {
+    steam_web::begin_password(&app.state::<AppState>().http, &account, &password).await
+}
+
+#[tauri::command]
+pub async fn steam_login_code(app: AppHandle, client_id: String, steam_id: String, code: String, guard: String) -> Result<()> {
+    let guard = match guard.as_str() {
+        "email_code" => Guard::EmailCode,
+        "device_code" => Guard::DeviceCode,
+        _ => return Err("This sign-in doesn't use a code".into()),
+    };
+    steam_web::submit_code(&app.state::<AppState>().http, &client_id, &steam_id, &code, guard).await
+}
+
+/// Polled by the sign-in dialog. When done, the tokens are stored and the account becomes the
+/// Steam account Shelf syncs (if none was set up yet).
+#[tauri::command]
+pub async fn steam_login_poll(app: AppHandle, client_id: String, request_id: String) -> Result<PollResult> {
+    let state = app.state::<AppState>();
+    let result = steam_web::poll(&state.http, &client_id, &request_id).await?;
+    if let PollResult::Done { steam_id, .. } = &result {
+        let conn = state.conn();
+        if library::get_setting(&conn, crate::sync::STEAM_ID_SETTING)?.is_none() {
+            library::set_setting(&conn, crate::sync::STEAM_ID_SETTING, steam_id)?;
+        }
+    }
+    Ok(result)
+}
+
+#[tauri::command]
+pub fn steam_sign_out(state: State<AppState>) -> Result<SteamSettings> {
+    steam_web::sign_out()?;
+    steam_settings(&state)
 }

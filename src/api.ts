@@ -1,5 +1,17 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Collection, Game, GamePatch, ManualGameInput, SgdbGame, SgdbGrid, SteamSettings, SyncReport } from "./types";
+import type {
+  Collection,
+  Game,
+  GamePatch,
+  Guard,
+  LoginSession,
+  ManualGameInput,
+  PollResult,
+  SgdbGame,
+  SgdbGrid,
+  SteamSettings,
+  SyncReport,
+} from "./types";
 
 export const api = {
   listGames: () => invoke<Game[]>("list_games"),
@@ -8,7 +20,12 @@ export const api = {
   saveSteamSettings: (apiKey: string | null, steamId: string) =>
     invoke<SteamSettings>("save_steam_settings", { apiKey, steamId }),
   disconnectSteam: () => invoke<SteamSettings>("disconnect_steam"),
-  steamSignIn: () => invoke<SteamSettings>("steam_sign_in"),
+  steamLoginQr: () => invoke<LoginSession>("steam_login_qr"),
+  steamLoginPassword: (account: string, password: string) =>
+    invoke<LoginSession>("steam_login_password", { account, password }),
+  steamLoginCode: (clientId: string, steamId: string, code: string, guard: Guard) =>
+    invoke<void>("steam_login_code", { clientId, steamId, code, guard }),
+  steamLoginPoll: (clientId: string, requestId: string) => invoke<PollResult>("steam_login_poll", { clientId, requestId }),
   steamSignOut: () => invoke<SteamSettings>("steam_sign_out"),
   installGame: (gameId: number) => invoke<void>("install_game", { gameId }),
   getSgdbSettings: () => invoke<boolean>("get_sgdb_settings"),

@@ -94,3 +94,20 @@ export interface SgdbGrid {
   score: number;
   author: { name: string } | null;
 }
+
+/** How Steam wants a sign-in confirmed. */
+export type Guard = "none" | "email_code" | "device_code" | "device_confirmation" | "email_confirmation";
+
+export interface LoginSession {
+  clientId: string;
+  requestId: string;
+  intervalMs: number;
+  challengeUrl: string | null;
+  steamId: string | null;
+  guards: Guard[];
+  guardHint: string | null;
+}
+
+export type PollResult =
+  | { status: "pending"; challenge_url: string | null }
+  | { status: "done"; steam_id: string; account_name: string | null };

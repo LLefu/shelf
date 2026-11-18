@@ -3,6 +3,7 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
 import { api, errorMessage } from "../api";
 import { Icon } from "./Icon";
+import { SteamLoginDialog } from "./SteamLoginDialog";
 import { StoreIcon } from "./StoreIcon";
 import type { SteamSettings } from "../types";
 
@@ -68,18 +69,18 @@ export function SettingsPage({ syncing, onSync }: Props) {
     }
   };
 
-  const signIn = async () => {
-    setSigningIn(true);
-    setStatus(null);
+  /** Called by the sign-in dialog once Steam confirmed the sign-in. */
+  const onSignedIn = async () => {
+    setSigningIn(false);
+    setStatus({ ok: true, text: "Signed in. Syncing your Steam library…" });
     try {
-      setSteam(await api.steamSignIn());
-      setStatus({ ok: true, text: "Signed in. Syncing your family library…" });
+      const s = await api.getSteamSettings();
+      setSteam(s);
+      setSteamId(s.steamId ?? "");
       await onSync();
       setStatus({ ok: true, text: "Signed in and synced." });
     } catch (e) {
       setStatus({ ok: false, text: errorMessage(e) });
-    } finally {
-      setSigningIn(false);
     }
   };
 
@@ -101,6 +102,7 @@ export function SettingsPage({ syncing, onSync }: Props) {
 
   return (
     <div className="settings">
+      {signingIn && <SteamLoginDialog onClose={() => setSigningIn(false)} onSignedIn={onSignedIn} />}
       <section className="card">
         <header className="card-head">
           <span className="card-icon"><StoreIcon store="steam" size={20} /></span>
@@ -178,7 +180,7 @@ export function SettingsPage({ syncing, onSync }: Props) {
             <p className="muted small">
               {steam?.signedIn
                 ? "Signed in. Games shared with you through Steam Families show up with a family icon."
-                : "Sign in to Steam to also see games shared with you through Steam Families. You sign in on Steam's own page; Shelf never sees your password."}
+                : "Sign in to Steam to also see games shared with you through Steam Families. Scan a QR code with the Steam app, or use your password."}
             </p>
           </div>
           {steam?.signedIn ? (
@@ -186,8 +188,8 @@ export function SettingsPage({ syncing, onSync }: Props) {
               Sign out
             </button>
           ) : (
-            <button className="btn" onClick={signIn} disabled={busy || !connected}>
-              {signingIn ? "Waiting for sign-in…" : "Sign in to Steam"}
+            <button className="btn" onClick={() => setSigningIn(true)} disabled={busy}>
+              Sign in to Steam
             </button>
           )}
         </div>
