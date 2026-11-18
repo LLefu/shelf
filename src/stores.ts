@@ -1,4 +1,4 @@
-import type { StoreId } from "./types";
+import type { Game, StoreId } from "./types";
 
 export interface StoreMeta {
   name: string;
@@ -33,4 +33,9 @@ export function formatLastPlayed(ts: number | null): string {
   if (days === 1) return "Yesterday";
   if (days < 30) return `${days} days ago`;
   return new Date(ts * 1000).toLocaleDateString();
+}
+
+/** Not installed, but a store can install it for us. */
+export function canInstall(game: Game): boolean {
+  return game.sources.some((s) => s.store === "steam");
 }

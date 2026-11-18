@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { STORES, formatPlaytime } from "../stores";
+import { STORES, canInstall, formatPlaytime } from "../stores";
 import type { Game } from "../types";
 import { Cover } from "./Cover";
 import { Icon } from "./Icon";
@@ -52,6 +52,10 @@ export const GameTile = memo(function GameTile({ game, running, onLaunch, onTogg
             {game.installed ? (
               <button className="play" onClick={() => onLaunch(game)}>
                 <Icon name="play" /> Play
+              </button>
+            ) : canInstall(game) ? (
+              <button className="play install" onClick={() => onLaunch(game)}>
+                <Icon name="download" /> Install
               </button>
             ) : (
               <span className="not-installed-label">Not installed</span>

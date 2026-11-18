@@ -4,12 +4,18 @@ mod error;
 mod launcher;
 mod library;
 mod models;
+mod secrets;
 mod shortcut;
+mod stores;
+mod sync;
+mod vdf;
 
 use rusqlite::Connection;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
 use tauri::Manager;
 
 pub struct AppState {
@@ -18,6 +24,12 @@ pub struct AppState {
     covers_dir: PathBuf,
     /// Games currently running that Shelf is tracking: game id -> start time.
     running: Mutex<HashMap<i64, i64>>,
+    /// Shared HTTP client for store APIs and art downloads.
+    http: reqwest::Client,
+    /// Held while a library sync runs, so syncs never overlap.
+    sync_lock: tokio::sync::Mutex<()>,
+    /// True while the background art fetch is running.
+    art_running: AtomicBool,
 }
 
 impl AppState {
@@ -44,6 +56,13 @@ pub fn run() {
                 db: Mutex::new(conn),
                 covers_dir,
                 running: Mutex::new(HashMap::new()),
+                http: reqwest::Client::builder()
+                    .user_agent(concat!("Shelf/", env!("CARGO_PKG_VERSION")))
+                    .connect_timeout(Duration::from_secs(10))
+                    .timeout(Duration::from_secs(30))
+                    .build()?,
+                sync_lock: tokio::sync::Mutex::new(()),
+                art_running: AtomicBool::new(false),
             });
             Ok(())
         })
@@ -58,6 +77,10 @@ pub fn run() {
             commands::allow_image_preview,
             commands::resolve_shortcut,
             commands::launch_game,
+            commands::install_game,
+            commands::get_steam_settings,
+            commands::save_steam_settings,
+            commands::disconnect_steam,
             commands::running_games,
             commands::list_collections,
             commands::create_collection,

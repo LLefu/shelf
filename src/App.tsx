@@ -8,9 +8,10 @@ import { GameDialog } from "./components/GameDialog";
 import { GameTile } from "./components/GameTile";
 import { Icon } from "./components/Icon";
 import { PromptDialog } from "./components/PromptDialog";
+import { SettingsPage } from "./components/SettingsPage";
 import { Sidebar } from "./components/Sidebar";
 import { ADDABLE_RE, targetFromFile, type LaunchTarget } from "./launchTarget";
-import { STORES } from "./stores";
+import { STORES, canInstall } from "./stores";
 import type { Collection, Game, SortKey, View } from "./types";
 import "./App.css";
 
@@ -37,6 +38,8 @@ export default function App() {
   const [menu, setMenu] = useState<MenuState>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<Collection | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const syncingRef = useRef(false);
   const searchRef = useRef<HTMLInputElement>(null);
 
   const showError = useCallback((e: unknown) => setToast(errorMessage(e)), []);
@@ -47,14 +50,30 @@ export default function App() {
     setCollections(c);
   }, []);
 
-  // Startup: load settings, sync install status, load library, subscribe to running-game events.
+  /** Syncs all stores in the background; the library stays usable meanwhile. */
+  const runSync = useCallback(async () => {
+    if (syncingRef.current) return;
+    syncingRef.current = true;
+    setSyncing(true);
+    try {
+      const report = await api.syncLibrary();
+      await refresh();
+      if (report.errors.length) setToast(report.errors.join("\n"));
+    } catch (e) {
+      showError(e);
+    } finally {
+      syncingRef.current = false;
+      setSyncing(false);
+    }
+  }, [refresh, showError]);
+
+  // Startup: show the saved library right away, then sync stores in the background.
   useEffect(() => {
     (async () => {
       try {
         const settings = await api.getSettings();
         if (settings.sort) setSort(settings.sort as SortKey);
         if (settings.tileSize) setTileSize(Number(settings.tileSize));
-        await api.syncLibrary();
         await refresh();
         setRunning(new Set(await api.runningGames()));
       } catch (e) {
@@ -62,8 +81,11 @@ export default function App() {
       } finally {
         setLoaded(true);
       }
+      runSync();
     })();
     const unlisten = [
+      // Fired as cover art arrives in the background.
+      listen("library-updated", () => refresh().catch(() => {})),
       listen<number>("game-started", (e) => setRunning((r) => new Set(r).add(e.payload))),
       listen<number>("game-stopped", (e) => {
         setRunning((r) => {
@@ -87,7 +109,7 @@ export default function App() {
       }),
     ];
     return () => unlisten.forEach((p) => p.then((f) => f()));
-  }, [refresh, showError]);
+  }, [refresh, runSync, showError]);
 
   useEffect(() => {
     if (!toast) return;
@@ -148,14 +170,17 @@ export default function App() {
     : view.kind === "favorites" ? "Favorites"
     : view.kind === "hidden" ? "Hidden games"
     : view.kind === "store" ? STORES[view.store].name
+    : view.kind === "settings" ? "Settings"
     : (collections.find((c) => c.id === view.id)?.name ?? "");
 
   // --- actions -------------------------------------------------------------
 
+  /** Plays the game, or hands installation to its store if it isn't installed. */
   const launch = useCallback(
     async (game: Game) => {
       try {
-        await api.launchGame(game.id);
+        if (!game.installed && canInstall(game)) await api.installGame(game.id);
+        else await api.launchGame(game.id);
       } catch (e) {
         showError(e);
       }
@@ -206,9 +231,10 @@ export default function App() {
   const openGameMenu = useCallback(
     (game: Game, x: number, y: number) => {
       const installedSources = game.sources.filter((s) => s.installed);
-      const items: MenuItem[] = [
-        { type: "item", label: "Play", onClick: () => launch(game), disabled: !game.installed || running.has(game.id) },
-      ];
+      const items: MenuItem[] =
+        !game.installed && canInstall(game)
+          ? [{ type: "item", label: "Install via Steam", onClick: () => launch(game) }]
+          : [{ type: "item", label: "Play", onClick: () => launch(game), disabled: !game.installed || running.has(game.id) }];
       // Merged games: let the user pick which store copy to launch.
       if (installedSources.length > 1) {
         for (const s of installedSources) {
@@ -228,7 +254,10 @@ export default function App() {
           items.push({ type: "item", label: c.name, checked: member, onClick: () => toggleCollection(game, c, !member) });
         }
       }
-      items.push({ type: "separator" }, { type: "item", label: "Remove from library", danger: true, onClick: () => removeGame(game) });
+      // Store games would just come back on the next sync, so those can only be hidden.
+      if (game.sources.every((s) => s.store === "manual")) {
+        items.push({ type: "separator" }, { type: "item", label: "Remove from library", danger: true, onClick: () => removeGame(game) });
+      }
       setMenu({ x, y, items });
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -285,8 +314,21 @@ export default function App() {
         onView={setView}
         onCreateCollection={createCollection}
         onCollectionMenu={openCollectionMenu}
+        syncing={syncing}
       />
 
+      {view.kind === "settings" ? (
+        <main className="main">
+          <header className="toolbar">
+            <div className="view-title">
+              <h1>Settings</h1>
+            </div>
+          </header>
+          <section className="grid-scroll">
+            <SettingsPage syncing={syncing} onSync={runSync} />
+          </section>
+        </main>
+      ) : (
       <main className="main">
         <header className="toolbar">
           <div className="view-title">
@@ -330,13 +372,18 @@ export default function App() {
             <div className="empty">
               <h2>Your shelf is empty</h2>
               <p className="muted">
-                Add a game by picking its .exe, or drag an .exe or a shortcut onto this window.
-                <br />
-                Store accounts (Steam, GOG, Epic…) are coming next.
+                {syncing
+                  ? "Looking for your games…"
+                  : "Connect a store in Settings, add a game by picking its .exe, or drag an .exe or a shortcut onto this window."}
               </p>
-              <button className="btn primary" onClick={() => setDialog({ game: null })}>
-                <Icon name="plus" /> Add your first game
-              </button>
+              <div className="row">
+                <button className="btn" onClick={() => setView({ kind: "settings" })}>
+                  Connect Steam
+                </button>
+                <button className="btn primary" onClick={() => setDialog({ game: null })}>
+                  <Icon name="plus" /> Add a game
+                </button>
+              </div>
             </div>
           ) : loaded && visibleGames.length === 0 ? (
             <div className="empty">
@@ -358,6 +405,7 @@ export default function App() {
           )}
         </section>
       </main>
+      )}
 
       {menu && <ContextMenu {...menu} onClose={closeMenu} />}
       {dialog && (

@@ -132,9 +132,9 @@ export function GameDialog({ game, initial, onClose, onSaved }: Props) {
             <button type="button" className="btn small" onClick={pickCover}>
               Choose cover…
             </button>
-            {previewPath && (
+            {(cover.kind === "new" || (cover.kind === "keep" && game?.hasCustomCover)) && (
               <button type="button" className="btn small ghost" onClick={() => setCover({ kind: "clear" })}>
-                Remove cover
+                {game && game.sources.some((s) => s.store !== "manual") ? "Use store cover" : "Remove cover"}
               </button>
             )}
           </div>

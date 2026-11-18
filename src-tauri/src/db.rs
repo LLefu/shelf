@@ -60,6 +60,11 @@ CREATE TABLE setting (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+"#,
+// 2: store-provided art. `cover_file` stays the user's custom cover and wins over `art_file`.
+r#"
+ALTER TABLE game ADD COLUMN art_file TEXT;
+ALTER TABLE game ADD COLUMN art_checked_at INTEGER;
 "#];
 
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {

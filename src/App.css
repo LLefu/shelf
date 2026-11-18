@@ -724,3 +724,103 @@ select {
   cursor: pointer;
   animation: pop 0.15s ease-out;
 }
+
+/* ---------- sync + install ---------- */
+
+.sync-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+.spinner {
+  width: 11px;
+  height: 11px;
+  border: 2px solid var(--text-faint);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.play.install {
+  background: rgb(255 255 255 / 0.14);
+  backdrop-filter: blur(8px);
+  box-shadow: none;
+}
+.play.install:hover {
+  background: rgb(255 255 255 / 0.24);
+}
+
+/* ---------- settings ---------- */
+
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  max-width: 640px;
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 22px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-sidebar);
+}
+.card-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.card-head h2 {
+  margin: 0 0 2px;
+  font-size: 17px;
+}
+.card-head p {
+  margin: 0;
+  font-size: 13px;
+}
+.store-dot.big {
+  width: 12px;
+  height: 12px;
+  margin: 0;
+}
+.small {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.hint {
+  font-weight: 400;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-faint);
+}
+.hint a {
+  color: var(--accent-hover);
+}
+.hint code {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--bg-hover);
+}
+.row {
+  display: flex;
+  gap: 8px;
+}
+.row.end {
+  justify-content: flex-end;
+}
+.ok {
+  color: var(--ok);
+}
+.btn.danger {
+  color: var(--danger);
+}

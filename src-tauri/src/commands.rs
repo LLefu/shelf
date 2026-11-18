@@ -1,6 +1,7 @@
 use crate::error::Result;
 use crate::models::*;
-use crate::{launcher, library, AppState};
+use crate::stores::steam;
+use crate::{launcher, library, secrets, AppState};
 use std::collections::HashMap;
 use tauri::{AppHandle, Manager, State};
 
@@ -10,8 +11,59 @@ pub fn list_games(state: State<AppState>) -> Result<Vec<Game>> {
 }
 
 #[tauri::command]
-pub fn sync_library(state: State<AppState>) -> Result<SyncReport> {
-    library::sync(&state.conn())
+pub async fn sync_library(app: AppHandle) -> Result<SyncReport> {
+    crate::sync::sync_all(&app).await
+}
+
+#[tauri::command]
+pub fn get_steam_settings(state: State<AppState>) -> Result<SteamSettings> {
+    steam_settings(&state)
+}
+
+fn steam_settings(state: &AppState) -> Result<SteamSettings> {
+    Ok(SteamSettings {
+        has_api_key: secrets::get(secrets::STEAM_API_KEY)?.is_some(),
+        steam_id: library::get_setting(&state.conn(), crate::sync::STEAM_ID_SETTING)?,
+        steam_installed: steam::steam_root().is_some(),
+    })
+}
+
+/// Validates the key + profile against the real API before saving anything.
+/// `api_key: None` (or blank) keeps the stored key.
+#[tauri::command]
+pub async fn save_steam_settings(app: AppHandle, api_key: Option<String>, steam_id: String) -> Result<SteamSettings> {
+    let state = app.state::<AppState>();
+    let new_key = api_key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
+    if let Some(k) = &new_key {
+        if k.len() != 32 || !k.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err("That doesn't look like a Steam Web API key (it should be 32 letters and digits)".into());
+        }
+    }
+    let key = match new_key.clone() {
+        Some(k) => k,
+        None => secrets::get(secrets::STEAM_API_KEY)?.ok_or("Enter your Steam Web API key")?,
+    };
+    let id = steam::resolve_steam_id(&state.http, &key, &steam_id).await?;
+    steam::owned_games(&state.http, &key, &id).await?;
+
+    if let Some(k) = new_key {
+        secrets::set(secrets::STEAM_API_KEY, &k)?;
+    }
+    library::set_setting(&state.conn(), crate::sync::STEAM_ID_SETTING, &id)?;
+    steam_settings(&state)
+}
+
+/// Forgets the API key and account. Games already in the library stay.
+#[tauri::command]
+pub fn disconnect_steam(state: State<AppState>) -> Result<SteamSettings> {
+    secrets::delete(secrets::STEAM_API_KEY)?;
+    library::delete_setting(&state.conn(), crate::sync::STEAM_ID_SETTING)?;
+    steam_settings(&state)
+}
+
+#[tauri::command]
+pub fn install_game(app: AppHandle, game_id: i64) -> Result<()> {
+    launcher::install(&app, game_id)
 }
 
 #[tauri::command]

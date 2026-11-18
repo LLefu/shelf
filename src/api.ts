@@ -1,9 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Collection, Game, GamePatch, ManualGameInput } from "./types";
+import type { Collection, Game, GamePatch, ManualGameInput, SteamSettings, SyncReport } from "./types";
 
 export const api = {
   listGames: () => invoke<Game[]>("list_games"),
-  syncLibrary: () => invoke<{ checked: number; changed: number }>("sync_library"),
+  syncLibrary: () => invoke<SyncReport>("sync_library"),
+  getSteamSettings: () => invoke<SteamSettings>("get_steam_settings"),
+  saveSteamSettings: (apiKey: string | null, steamId: string) =>
+    invoke<SteamSettings>("save_steam_settings", { apiKey, steamId }),
+  disconnectSteam: () => invoke<SteamSettings>("disconnect_steam"),
+  installGame: (gameId: number) => invoke<void>("install_game", { gameId }),
   addManualGame: (input: ManualGameInput, coverPath: string | null) =>
     invoke<number>("add_manual_game", { input, coverPath }),
   updateManualSource: (sourceId: number, input: ManualGameInput) =>

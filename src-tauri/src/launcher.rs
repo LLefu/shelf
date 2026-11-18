@@ -75,6 +75,22 @@ pub fn launch(app: &AppHandle, game_id: i64, source_id: Option<i64>) -> Result<(
     }
 }
 
+/// Hands installation off to the store's own client (currently Steam).
+pub fn install(app: &AppHandle, game_id: i64) -> Result<()> {
+    let state = app.state::<AppState>();
+    let appid: Option<String> = state
+        .conn()
+        .query_row(
+            "SELECT store_game_id FROM game_source WHERE game_id = ?1 AND store = 'steam' ORDER BY id LIMIT 1",
+            [game_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let appid = appid.ok_or("Shelf can't install this game. Install it from its store's launcher.")?;
+    app.opener().open_url(crate::stores::steam::install_uri(&appid), None::<&str>)?;
+    Ok(())
+}
+
 fn launch_exe(
     app: &AppHandle,
     game_id: i64,

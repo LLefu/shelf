@@ -8,8 +8,9 @@ pub struct Game {
     pub sort_title: String,
     pub favorite: bool,
     pub hidden: bool,
-    /// Absolute path of the cached cover image, if any.
+    /// Absolute path of the cover to show: the custom cover if set, else store art.
     pub cover_path: Option<String>,
+    pub has_custom_cover: bool,
     pub default_source_id: Option<i64>,
     pub added_at: i64,
     pub installed: bool,
@@ -61,11 +62,22 @@ pub struct GamePatch {
     pub default_source_id: Option<i64>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncReport {
-    pub checked: usize,
-    pub changed: usize,
+    pub added: usize,
+    pub updated: usize,
+    /// Per-store problems; the rest of the sync still went through.
+    pub errors: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SteamSettings {
+    pub has_api_key: bool,
+    pub steam_id: Option<String>,
+    /// Whether a local Steam install was found.
+    pub steam_installed: bool,
 }
 
 /// Stores whose own playtime figure we trust over Shelf's tracked sessions.

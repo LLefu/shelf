@@ -19,6 +19,7 @@ export interface Game {
   favorite: boolean;
   hidden: boolean;
   coverPath: string | null;
+  hasCustomCover: boolean;
   defaultSourceId: number | null;
   addedAt: number;
   installed: boolean;
@@ -54,6 +55,19 @@ export type View =
   | { kind: "favorites" }
   | { kind: "hidden" }
   | { kind: "store"; store: StoreId }
-  | { kind: "collection"; id: number };
+  | { kind: "collection"; id: number }
+  | { kind: "settings" };
 
 export type SortKey = "title" | "lastPlayed" | "playtime" | "added";
+
+export interface SyncReport {
+  added: number;
+  updated: number;
+  errors: string[];
+}
+
+export interface SteamSettings {
+  hasApiKey: boolean;
+  steamId: string | null;
+  steamInstalled: boolean;
+}

@@ -1,0 +1,173 @@
+//! Library sync across stores, plus background art fetching.
+
+use crate::db::now;
+use crate::error::{Error, Result};
+use crate::models::SyncReport;
+use crate::stores::steam;
+use crate::{library, secrets, AppState};
+use futures_util::StreamExt;
+use rusqlite::params;
+use std::path::Path;
+use std::sync::atomic::Ordering;
+use tauri::{AppHandle, Emitter, Manager};
+
+/// Don't retry games without art more than once a week.
+const ART_RETRY_SECS: i64 = 7 * 24 * 3600;
+const ART_DOWNLOAD_CONCURRENCY: usize = 6;
+
+pub const STEAM_ID_SETTING: &str = "steam_id";
+
+/// Refreshes every store. A failing store is reported in `errors` and doesn't stop the others.
+pub async fn sync_all(app: &AppHandle) -> Result<SyncReport> {
+    let state = app.state::<AppState>();
+    let Ok(_guard) = state.sync_lock.try_lock() else {
+        return Err("A sync is already running".into());
+    };
+    let mut report = SyncReport::default();
+
+    report.updated += library::sync_manual(&state.conn())?;
+
+    match sync_steam(app).await {
+        Ok((added, updated, err)) => {
+            report.added += added;
+            report.updated += updated;
+            if let Some(e) = err {
+                report.errors.push(format!("Steam: {e}"));
+            }
+        }
+        Err(e) => report.errors.push(format!("Steam: {e}")),
+    }
+
+    spawn_art_fetch(app.clone());
+    Ok(report)
+}
+
+/// Returns (added, updated, web API error). Local install data is applied even if the API fails.
+async fn sync_steam(app: &AppHandle) -> Result<(usize, usize, Option<Error>)> {
+    let state = app.state::<AppState>();
+    let root = steam::steam_root();
+    let installed = match root.clone() {
+        Some(r) => tauri::async_runtime::spawn_blocking(move || steam::installed_apps(&r))
+            .await
+            .map_err(|e| Error(e.to_string()))?,
+        None => Vec::new(),
+    };
+
+    let steam_id = library::get_setting(&state.conn(), STEAM_ID_SETTING)?;
+    let key = secrets::get(secrets::STEAM_API_KEY)?;
+    let (owned, api_error) = match (key, steam_id) {
+        (Some(key), Some(id)) => match steam::owned_games(&state.http, &key, &id).await {
+            Ok(games) => (Some(games), None),
+            Err(e) => (None, Some(e)),
+        },
+        _ => (None, None),
+    };
+
+    // No Steam on this PC and no account configured: nothing to do.
+    if root.is_none() && owned.is_none() {
+        return Ok((0, 0, api_error));
+    }
+    let (added, updated) = library::apply_steam(&mut state.conn(), &installed, owned.as_deref())?;
+    Ok((added, updated, api_error))
+}
+
+// ---------- art ----------
+
+pub fn spawn_art_fetch(app: AppHandle) {
+    let state = app.state::<AppState>();
+    if state.art_running.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = fetch_missing_art(&app).await {
+            eprintln!("art fetch failed: {e}");
+        }
+        app.state::<AppState>().art_running.store(false, Ordering::SeqCst);
+        let _ = app.emit("library-updated", ());
+    });
+}
+
+async fn fetch_missing_art(app: &AppHandle) -> Result<()> {
+    let state = app.state::<AppState>();
+    let todo: Vec<(i64, String)> = {
+        let conn = state.conn();
+        let mut stmt = conn.prepare(
+            "SELECT g.id, s.store_game_id FROM game g JOIN game_source s ON s.game_id = g.id
+             WHERE s.store = 'steam' AND g.art_file IS NULL
+               AND (g.art_checked_at IS NULL OR g.art_checked_at < ?1)
+             GROUP BY g.id",
+        )?;
+        stmt.query_map([now() - ART_RETRY_SECS], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    if todo.is_empty() {
+        return Ok(());
+    }
+    let covers = state.covers_dir.clone();
+
+    // 1. Art Steam already has on disk: instant.
+    let mut remaining = Vec::new();
+    if let Some(root) = steam::steam_root() {
+        for (game_id, appid) in todo {
+            let file = format!("steam-{appid}.jpg");
+            match steam::local_portrait(&root, &appid) {
+                Some(src) if std::fs::copy(&src, covers.join(&file)).is_ok() => save_art(app, game_id, Some(&file)),
+                _ => remaining.push((game_id, appid)),
+            }
+        }
+        let _ = app.emit("library-updated", ());
+    } else {
+        remaining = todo;
+    }
+
+    // 2. Download the rest from Steam's CDN, a few at a time.
+    let client = state.http.clone();
+    let mut done = 0;
+    let mut results = futures_util::stream::iter(remaining)
+        .map(|(game_id, appid)| {
+            let client = client.clone();
+            let covers = covers.clone();
+            async move {
+                let file = format!("steam-{appid}.jpg");
+                let ok = download_first(&client, &steam::portrait_urls(&appid), &covers.join(&file)).await;
+                (game_id, ok.then_some(file))
+            }
+        })
+        .buffer_unordered(ART_DOWNLOAD_CONCURRENCY);
+    while let Some((game_id, file)) = results.next().await {
+        save_art(app, game_id, file.as_deref());
+        done += 1;
+        if done % 20 == 0 {
+            let _ = app.emit("library-updated", ());
+        }
+    }
+    Ok(())
+}
+
+fn save_art(app: &AppHandle, game_id: i64, file: Option<&str>) {
+    let state = app.state::<AppState>();
+    let _ = state.conn().execute(
+        "UPDATE game SET art_file = COALESCE(?2, art_file), art_checked_at = ?3 WHERE id = ?1",
+        params![game_id, file, now()],
+    );
+}
+
+/// Downloads the first URL that returns an image. Returns whether one was saved.
+async fn download_first(client: &reqwest::Client, urls: &[String], dest: &Path) -> bool {
+    for url in urls {
+        let Ok(resp) = client.get(url).send().await else { continue };
+        let is_image = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|t| t.starts_with("image/"));
+        if !resp.status().is_success() || !is_image {
+            continue;
+        }
+        let Ok(bytes) = resp.bytes().await else { continue };
+        if bytes.len() > 1024 && std::fs::write(dest, &bytes).is_ok() {
+            return true;
+        }
+    }
+    false
+}

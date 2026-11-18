@@ -1,0 +1,326 @@
+//! Steam: owned games via the Web API, installed games from local app manifests,
+//! poster art from Steam's local library cache or CDN.
+
+use crate::error::{Error, Result};
+use crate::vdf;
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+/// Apps that show up in local manifests but aren't games.
+const TOOL_APP_IDS: &[u32] = &[228980, 1070560, 1391110, 1628350, 1493710, 1826330, 2180100, 2805730, 3658110];
+const TOOL_NAME_PREFIXES: &[&str] = &["Proton ", "Steam Linux Runtime", "Steamworks Common", "SteamVR"];
+
+#[derive(Debug, Clone)]
+pub struct InstalledApp {
+    pub appid: u32,
+    pub name: String,
+    pub install_dir: PathBuf,
+}
+
+#[derive(Debug, Clone)]
+pub struct OwnedGame {
+    pub appid: u32,
+    pub name: String,
+    pub playtime_minutes: i64,
+    pub last_played: Option<i64>,
+}
+
+pub fn launch_uri(appid: &str) -> String {
+    format!("steam://rungameid/{appid}")
+}
+
+pub fn install_uri(appid: &str) -> String {
+    format!("steam://install/{appid}")
+}
+
+// ---------- local install detection ----------
+
+/// Steam's install folder, from the registry or the default location.
+pub fn steam_root() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+        use winreg::RegKey;
+        let from_reg = RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey(r"Software\Valve\Steam")
+            .and_then(|k| k.get_value::<String, _>("SteamPath"))
+            .or_else(|_| {
+                RegKey::predef(HKEY_LOCAL_MACHINE)
+                    .open_subkey(r"SOFTWARE\WOW6432Node\Valve\Steam")
+                    .and_then(|k| k.get_value::<String, _>("InstallPath"))
+            });
+        if let Ok(p) = from_reg {
+            let p = PathBuf::from(p.replace('/', "\\"));
+            if p.is_dir() {
+                return Some(p);
+            }
+        }
+    }
+    let default = PathBuf::from(r"C:\Program Files (x86)\Steam");
+    default.is_dir().then_some(default)
+}
+
+/// All Steam library folders (each contains a `steamapps` folder).
+pub fn library_folders(root: &Path) -> Vec<PathBuf> {
+    let mut folders = vec![root.to_path_buf()];
+    if let Ok(text) = std::fs::read_to_string(root.join("steamapps").join("libraryfolders.vdf")) {
+        let doc = vdf::parse(&text);
+        if let Some(lf) = doc.get("libraryfolders") {
+            for (_, entry) in lf.entries() {
+                if let Some(path) = entry.get_str("path") {
+                    let p = PathBuf::from(path);
+                    if !folders.iter().any(|f| same_path(f, &p)) {
+                        folders.push(p);
+                    }
+                }
+            }
+        }
+    }
+    folders
+}
+
+/// Fully installed games across all library folders.
+pub fn installed_apps(root: &Path) -> Vec<InstalledApp> {
+    let mut apps: HashMap<u32, InstalledApp> = HashMap::new();
+    for lib in library_folders(root) {
+        let steamapps = lib.join("steamapps");
+        let Ok(dir) = std::fs::read_dir(&steamapps) else { continue };
+        for entry in dir.flatten() {
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            if !(name.starts_with("appmanifest_") && name.ends_with(".acf")) {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(entry.path()) else { continue };
+            if let Some(app) = parse_manifest(&text, &steamapps) {
+                apps.insert(app.appid, app);
+            }
+        }
+    }
+    let mut apps: Vec<_> = apps.into_values().filter(|a| !is_tool(a.appid, &a.name)).collect();
+    apps.sort_by_key(|a| a.appid);
+    apps
+}
+
+fn parse_manifest(text: &str, steamapps: &Path) -> Option<InstalledApp> {
+    let doc = vdf::parse(text);
+    let state = doc.get("AppState")?;
+    let appid: u32 = state.get_str("appid")?.parse().ok()?;
+    // StateFlags bit 4 = fully installed. Games mid-download or uninstalled don't count.
+    let flags: u32 = state.get_str("StateFlags").and_then(|f| f.parse().ok()).unwrap_or(0);
+    if flags & 4 == 0 {
+        return None;
+    }
+    let name = state.get_str("name").unwrap_or_default().to_string();
+    let install_dir = steamapps.join("common").join(state.get_str("installdir")?);
+    Some(InstalledApp { appid, name: if name.is_empty() { format!("Steam app {appid}") } else { name }, install_dir })
+}
+
+pub fn is_tool(appid: u32, name: &str) -> bool {
+    TOOL_APP_IDS.contains(&appid) || TOOL_NAME_PREFIXES.iter().any(|p| name.starts_with(p))
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    a.to_string_lossy().trim_end_matches('\\').eq_ignore_ascii_case(b.to_string_lossy().trim_end_matches('\\'))
+}
+
+// ---------- Web API ----------
+
+const API: &str = "https://api.steampowered.com";
+
+#[derive(Deserialize)]
+struct Envelope<T> {
+    response: T,
+}
+
+#[derive(Deserialize)]
+struct OwnedGamesResponse {
+    game_count: Option<u32>,
+    #[serde(default)]
+    games: Vec<ApiGame>,
+}
+
+#[derive(Deserialize)]
+struct ApiGame {
+    appid: u32,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    playtime_forever: i64,
+    #[serde(default)]
+    rtime_last_played: i64,
+}
+
+async fn get_json<T: serde::de::DeserializeOwned>(client: &reqwest::Client, url: &str, query: &[(&str, &str)]) -> Result<T> {
+    let resp = client.get(url).query(query).send().await.map_err(|e| Error(format!("Couldn't reach Steam: {e}")))?;
+    match resp.status().as_u16() {
+        200 => {}
+        401 | 403 => return Err("Steam rejected the API key. Check it at steamcommunity.com/dev/apikey.".into()),
+        429 => return Err("Steam is rate-limiting requests. Try again in a minute.".into()),
+        code => return Err(format!("Steam API returned HTTP {code}").into()),
+    }
+    resp.json::<T>().await.map_err(|e| Error(format!("Unexpected response from Steam: {e}")))
+}
+
+/// Every game on the account, with playtime. Errors clearly when the profile hides game details.
+pub async fn owned_games(client: &reqwest::Client, key: &str, steam_id: &str) -> Result<Vec<OwnedGame>> {
+    let r: Envelope<OwnedGamesResponse> = get_json(
+        client,
+        &format!("{API}/IPlayerService/GetOwnedGames/v1/"),
+        &[
+            ("key", key),
+            ("steamid", steam_id),
+            ("include_appinfo", "1"),
+            ("include_played_free_games", "1"),
+            ("format", "json"),
+        ],
+    )
+    .await?;
+    if r.response.game_count.is_none() {
+        return Err(
+            "Steam returned no games. Set your profile's \"Game details\" to Public in Steam → Profile → Edit Profile → Privacy Settings."
+                .into(),
+        );
+    }
+    Ok(r.response
+        .games
+        .into_iter()
+        .map(|g| OwnedGame {
+            name: if g.name.is_empty() { format!("Steam app {}", g.appid) } else { g.name },
+            appid: g.appid,
+            playtime_minutes: g.playtime_forever,
+            last_played: (g.rtime_last_played > 0).then_some(g.rtime_last_played),
+        })
+        .collect())
+}
+
+#[derive(Deserialize)]
+struct VanityResponse {
+    success: u8,
+    steamid: Option<String>,
+}
+
+/// Accepts a SteamID64, a profile URL (`/profiles/<id>` or `/id/<name>`) or a custom URL name.
+pub async fn resolve_steam_id(client: &reqwest::Client, key: &str, input: &str) -> Result<String> {
+    let input = input.trim().trim_end_matches('/');
+    if input.is_empty() {
+        return Err("Enter your SteamID64 or profile URL".into());
+    }
+    if let Some(id) = parse_steam_id64(input) {
+        return Ok(id);
+    }
+    if let Some(rest) = input.split("/profiles/").nth(1) {
+        return parse_steam_id64(rest.split('/').next().unwrap_or(""))
+            .ok_or_else(|| Error("That profile URL doesn't contain a valid SteamID64".into()));
+    }
+    let vanity = input.split("/id/").nth(1).map(|s| s.split('/').next().unwrap_or("")).unwrap_or(input);
+    let r: Envelope<VanityResponse> =
+        get_json(client, &format!("{API}/ISteamUser/ResolveVanityURL/v1/"), &[("key", key), ("vanityurl", vanity)]).await?;
+    match (r.response.success, r.response.steamid) {
+        (1, Some(id)) => Ok(id),
+        _ => Err(format!("Couldn't find a Steam profile called \"{vanity}\"").into()),
+    }
+}
+
+fn parse_steam_id64(s: &str) -> Option<String> {
+    (s.len() == 17 && s.starts_with("7656") && s.chars().all(|c| c.is_ascii_digit())).then(|| s.to_string())
+}
+
+// ---------- art ----------
+
+/// Portrait art Steam has already cached locally (`librarycache/<appid>/[<hash>/]library_600x900.jpg`).
+pub fn local_portrait(root: &Path, appid: &str) -> Option<PathBuf> {
+    let cache = root.join("appcache").join("librarycache");
+    let legacy = cache.join(format!("{appid}_library_600x900.jpg"));
+    if legacy.is_file() {
+        return Some(legacy);
+    }
+    let dir = cache.join(appid);
+    for name in ["library_600x900.jpg", "library_capsule.jpg"] {
+        let direct = dir.join(name);
+        if direct.is_file() {
+            return Some(direct);
+        }
+        // Newer Steam versions put updated art in a hash-named subfolder.
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for e in entries.flatten() {
+                let p = e.path().join(name);
+                if p.is_file() {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// CDN URLs to try for portrait art, best first.
+pub fn portrait_urls(appid: &str) -> [String; 3] {
+    [
+        format!("https://shared.steamstatic.com/store_item_assets/steam/apps/{appid}/library_600x900_2x.jpg"),
+        format!("https://shared.steamstatic.com/store_item_assets/steam/apps/{appid}/library_600x900.jpg"),
+        format!("https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/library_600x900.jpg"),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifest_parsing() {
+        let acf = r#""AppState" { "appid" "620" "name" "Portal 2" "StateFlags" "4" "installdir" "Portal 2" }"#;
+        let app = parse_manifest(acf, Path::new(r"G:\SteamLibrary\steamapps")).unwrap();
+        assert_eq!(app.appid, 620);
+        assert_eq!(app.name, "Portal 2");
+        assert_eq!(app.install_dir, PathBuf::from(r"G:\SteamLibrary\steamapps\common\Portal 2"));
+
+        let downloading = r#""AppState" { "appid" "620" "name" "Portal 2" "StateFlags" "1026" "installdir" "Portal 2" }"#;
+        assert!(parse_manifest(downloading, Path::new("x")).is_none());
+    }
+
+    #[test]
+    fn steam_id_parsing() {
+        assert_eq!(parse_steam_id64("76561198000000000").as_deref(), Some("76561198000000000"));
+        assert!(parse_steam_id64("1234").is_none());
+        assert!(is_tool(228980, "Steamworks Common Redistributables"));
+        assert!(is_tool(1, "Proton 9.0"));
+        assert!(!is_tool(620, "Portal 2"));
+    }
+
+    /// Scans this machine's real Steam install. Run with `cargo test -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn scan_local_steam() {
+        let root = steam_root().expect("Steam not found");
+        println!("root: {}", root.display());
+        println!("libraries: {:?}", library_folders(&root));
+        let apps = installed_apps(&root);
+        println!("{} installed games", apps.len());
+        let with_art = apps.iter().filter(|a| local_portrait(&root, &a.appid.to_string()).is_some()).count();
+        println!("{with_art} have local portrait art");
+        for a in apps.iter().take(8) {
+            println!("  {} {} -> {}", a.appid, a.name, a.install_dir.display());
+        }
+    }
+
+    /// Hits the real Web API. Run with STEAM_KEY and STEAM_ID set: `cargo test -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn fetch_owned_games() {
+        let (Ok(key), Ok(id)) = (std::env::var("STEAM_KEY"), std::env::var("STEAM_ID")) else {
+            println!("STEAM_KEY / STEAM_ID not set, skipping");
+            return;
+        };
+        let rt = tauri::async_runtime::block_on(async {
+            let client = reqwest::Client::new();
+            let id = resolve_steam_id(&client, &key, &id).await.unwrap();
+            owned_games(&client, &key, &id).await
+        });
+        let games = rt.unwrap();
+        println!("{} owned games", games.len());
+        for g in games.iter().take(5) {
+            println!("  {} {} {} min", g.appid, g.name, g.playtime_minutes);
+        }
+    }
+}

@@ -10,9 +10,10 @@ interface Props {
   onView: (v: View) => void;
   onCreateCollection: (name: string) => Promise<boolean>;
   onCollectionMenu: (c: Collection, x: number, y: number) => void;
+  syncing: boolean;
 }
 
-export function Sidebar({ games, collections, view, onView, onCreateCollection, onCollectionMenu }: Props) {
+export function Sidebar({ games, collections, view, onView, onCreateCollection, onCollectionMenu, syncing }: Props) {
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
 
@@ -107,11 +108,18 @@ export function Sidebar({ games, collections, view, onView, onCreateCollection, 
         )}
       </nav>
 
-      {hiddenCount > 0 && (
-        <div className="sidebar-footer">
-          <Item v={{ kind: "hidden" }} label="Hidden" count={hiddenCount} icon="eyeoff" />
-        </div>
-      )}
+      <div className="sidebar-footer">
+        {hiddenCount > 0 && <Item v={{ kind: "hidden" }} label="Hidden" count={hiddenCount} icon="eyeoff" />}
+        <button className={`nav-item${view.kind === "settings" ? " active" : ""}`} onClick={() => onView({ kind: "settings" })}>
+          <Icon name="settings" />
+          <span className="nav-label">Settings</span>
+          {syncing && (
+            <span className="sync-status" title="Syncing your stores">
+              <span className="spinner" /> Syncing
+            </span>
+          )}
+        </button>
+      </div>
     </aside>
   );
 }

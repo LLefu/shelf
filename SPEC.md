@@ -77,7 +77,7 @@ integration is isolated so one breaking never affects the others.
 ## Build order
 
 1. ✅ Scaffold, database, poster-grid UI, manual `.exe` games, collections, playtime tracking.
-2. Steam (owned games, install detection, launch, store art).
+2. ✅ Steam (owned games, install detection, launch, install via Steam, store art).
 3. Artwork pipeline (SteamGridDB, cache, cover picker).
 4. Epic + GOG logins.
 5. Ubisoft / Battle.net / EA detection.

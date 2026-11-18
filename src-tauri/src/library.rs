@@ -8,19 +8,21 @@ use std::path::{Path, PathBuf};
 /// Loads the full library with sources, collections and computed playtime.
 pub fn list_games(conn: &Connection, covers_dir: &Path) -> Result<Vec<Game>> {
     let mut stmt = conn.prepare(
-        "SELECT id, title, sort_title, favorite, hidden, cover_file, default_source_id, added_at
+        "SELECT id, title, sort_title, favorite, hidden, cover_file, default_source_id, added_at, art_file
          FROM game",
     )?;
     let mut games: Vec<Game> = stmt
         .query_map([], |r| {
-            let cover: Option<String> = r.get(5)?;
+            let custom: Option<String> = r.get(5)?;
+            let art: Option<String> = r.get(8)?;
             Ok(Game {
                 id: r.get(0)?,
                 title: r.get(1)?,
                 sort_title: r.get(2)?,
                 favorite: r.get(3)?,
                 hidden: r.get(4)?,
-                cover_path: cover.map(|f| covers_dir.join(f).to_string_lossy().into_owned()),
+                has_custom_cover: custom.is_some(),
+                cover_path: custom.or(art).map(|f| covers_dir.join(f).to_string_lossy().into_owned()),
                 default_source_id: r.get(6)?,
                 added_at: r.get(7)?,
                 installed: false,
@@ -193,12 +195,14 @@ pub fn update_game(conn: &Connection, id: i64, patch: &GamePatch) -> Result<()> 
 }
 
 pub fn remove_game(conn: &Connection, covers_dir: &Path, id: i64) -> Result<()> {
-    let cover: Option<Option<String>> = conn
-        .query_row("SELECT cover_file FROM game WHERE id = ?1", [id], |r| r.get(0))
+    let files: Option<(Option<String>, Option<String>)> = conn
+        .query_row("SELECT cover_file, art_file FROM game WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?;
     conn.execute("DELETE FROM game WHERE id = ?1", [id])?;
-    if let Some(Some(file)) = cover {
-        let _ = std::fs::remove_file(covers_dir.join(file));
+    if let Some((cover, art)) = files {
+        for file in [cover, art].into_iter().flatten() {
+            let _ = std::fs::remove_file(covers_dir.join(file));
+        }
     }
     Ok(())
 }
@@ -231,8 +235,8 @@ pub fn set_cover(conn: &Connection, covers_dir: &Path, id: i64, image: Option<&s
     Ok(())
 }
 
-/// Refreshes install status. For now only manual games; store integrations hook in here later.
-pub fn sync(conn: &Connection) -> Result<SyncReport> {
+/// Refreshes install status of manual games. Returns how many changed.
+pub fn sync_manual(conn: &Connection) -> Result<usize> {
     let mut stmt = conn.prepare("SELECT id, exe_path, installed FROM game_source WHERE store = 'manual'")?;
     let rows: Vec<(i64, Option<String>, bool)> = stmt
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
@@ -245,7 +249,7 @@ pub fn sync(conn: &Connection) -> Result<SyncReport> {
             changed += 1;
         }
     }
-    Ok(SyncReport { checked: rows.len(), changed })
+    Ok(changed)
 }
 
 pub fn list_collections(conn: &Connection) -> Result<Vec<Collection>> {
@@ -313,6 +317,129 @@ pub fn set_setting(conn: &Connection, key: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
+pub fn get_setting(conn: &Connection, key: &str) -> Result<Option<String>> {
+    Ok(conn.query_row("SELECT value FROM setting WHERE key = ?1", [key], |r| r.get(0)).optional()?)
+}
+
+pub fn delete_setting(conn: &Connection, key: &str) -> Result<()> {
+    conn.execute("DELETE FROM setting WHERE key = ?1", [key])?;
+    Ok(())
+}
+
+/// Merges Steam data into the library. `installed` is the local scan (authoritative for install state);
+/// `owned` is the Web API result, or `None` if it isn't configured or failed (then playtime is left alone).
+/// Returns (added, updated).
+pub fn apply_steam(
+    conn: &mut Connection,
+    installed: &[crate::stores::steam::InstalledApp],
+    owned: Option<&[crate::stores::steam::OwnedGame]>,
+) -> Result<(usize, usize)> {
+    use crate::stores::steam;
+
+    struct Existing {
+        id: i64,
+        installed: bool,
+        install_path: Option<String>,
+        playtime: i64,
+        last_played: Option<i64>,
+    }
+    struct Entry<'a> {
+        name: &'a str,
+        install_path: Option<String>,
+        playtime: Option<i64>,
+        last_played: Option<i64>,
+    }
+
+    let tx = conn.transaction()?;
+    let existing: HashMap<String, Existing> = {
+        let mut stmt = tx.prepare(
+            "SELECT store_game_id, id, installed, install_path, store_playtime_minutes, store_last_played
+             FROM game_source WHERE store = 'steam'",
+        )?;
+        stmt.query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                Existing { id: r.get(1)?, installed: r.get(2)?, install_path: r.get(3)?, playtime: r.get(4)?, last_played: r.get(5)? },
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?
+    };
+
+    // Union of owned + installed. Installed-only covers family sharing and API failures.
+    let mut entries: HashMap<String, Entry> = HashMap::new();
+    for g in owned.unwrap_or_default() {
+        entries.insert(
+            g.appid.to_string(),
+            Entry { name: &g.name, install_path: None, playtime: Some(g.playtime_minutes), last_played: g.last_played },
+        );
+    }
+    for a in installed {
+        let path = Some(a.install_dir.to_string_lossy().into_owned());
+        entries
+            .entry(a.appid.to_string())
+            .and_modify(|e| e.install_path = path.clone())
+            .or_insert(Entry { name: &a.name, install_path: path, playtime: None, last_played: None });
+    }
+
+    let (mut added, mut updated) = (0, 0);
+    // Games that were uninstalled since the last sync.
+    for (appid, ex) in &existing {
+        if ex.installed && !entries.get(appid).is_some_and(|e| e.install_path.is_some()) {
+            tx.execute("UPDATE game_source SET installed = 0 WHERE id = ?1", [ex.id])?;
+            updated += 1;
+        }
+    }
+
+    for (appid, e) in &entries {
+        let is_installed = e.install_path.is_some();
+        match existing.get(appid) {
+            Some(ex) => {
+                let changed = ex.installed != is_installed
+                    || (is_installed && ex.install_path != e.install_path)
+                    || e.playtime.is_some_and(|p| p != ex.playtime)
+                    || (e.last_played.is_some() && e.last_played != ex.last_played);
+                if changed {
+                    tx.execute(
+                        "UPDATE game_source SET installed = ?2, install_path = COALESCE(?3, install_path),
+                            store_playtime_minutes = COALESCE(?4, store_playtime_minutes),
+                            store_last_played = COALESCE(?5, store_last_played)
+                         WHERE id = ?1",
+                        params![ex.id, is_installed, e.install_path, e.playtime, e.last_played],
+                    )?;
+                    updated += 1;
+                }
+            }
+            None => {
+                if steam::is_tool(appid.parse().unwrap_or(0), e.name) {
+                    continue;
+                }
+                tx.execute(
+                    "INSERT INTO game (title, sort_title, added_at) VALUES (?1, ?2, ?3)",
+                    params![e.name, sort_title(e.name), now()],
+                )?;
+                let game_id = tx.last_insert_rowid();
+                tx.execute(
+                    "INSERT INTO game_source (game_id, store, store_game_id, installed, install_path, launch_uri,
+                                              store_playtime_minutes, store_last_played)
+                     VALUES (?1, 'steam', ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        game_id,
+                        appid,
+                        is_installed,
+                        e.install_path,
+                        steam::launch_uri(appid),
+                        e.playtime.unwrap_or(0),
+                        e.last_played
+                    ],
+                )?;
+                added += 1;
+            }
+        }
+    }
+    tx.commit()?;
+    Ok((added, updated))
+}
+
 /// Stable identity for a manual game: its normalized, lowercased executable path.
 fn manual_store_id(exe: &Path) -> String {
     let abs: PathBuf = std::fs::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf());
@@ -335,7 +462,9 @@ mod tests {
     use super::*;
 
     fn setup() -> (Connection, PathBuf, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("shelf-test-{}-{}", std::process::id(), now()));
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!("shelf-test-{}-{n}", std::process::id()));
         let covers = dir.join("covers");
         std::fs::create_dir_all(&covers).unwrap();
         let exe = dir.join("Some Game.exe");
@@ -377,11 +506,49 @@ mod tests {
 
         // Removing the exe marks the game as not installed on sync.
         std::fs::remove_file(&exe).unwrap();
-        assert_eq!(sync(&conn).unwrap().changed, 1);
+        assert_eq!(sync_manual(&conn).unwrap(), 1);
         assert!(!list_games(&conn, &covers).unwrap()[0].installed);
 
         remove_game(&conn, &covers, id).unwrap();
         assert!(list_games(&conn, &covers).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(covers.parent().unwrap());
+    }
+
+    #[test]
+    fn steam_merge() {
+        use crate::stores::steam::{InstalledApp, OwnedGame};
+        let (mut conn, covers, _) = setup();
+        let owned = |appid, name: &str, mins| OwnedGame { appid, name: name.into(), playtime_minutes: mins, last_played: Some(5000) };
+        let inst = |appid, name: &str| InstalledApp { appid, name: name.into(), install_dir: PathBuf::from(format!(r"G:\s\{name}")) };
+
+        // First sync: two owned (one installed), one installed-only (family share), one tool.
+        let (added, _) = apply_steam(
+            &mut conn,
+            &[inst(620, "Portal 2"), inst(400, "Portal"), inst(228980, "Steamworks Common Redistributables")],
+            Some(&[owned(620, "Portal 2", 90), owned(70, "Half-Life", 0)]),
+        )
+        .unwrap();
+        assert_eq!(added, 3);
+        let games = list_games(&conn, &covers).unwrap();
+        let by = |t: &str| games.iter().find(|g| g.title == t).unwrap();
+        assert!(by("Portal 2").installed && !by("Half-Life").installed && by("Portal").installed);
+        assert_eq!(by("Portal 2").playtime_minutes, 90);
+
+        // User renames a game; a resync must not overwrite that.
+        let p2 = by("Portal 2").id;
+        update_game(&conn, p2, &GamePatch { title: Some("Portal Two".into()), favorite: None, hidden: None, default_source_id: None })
+            .unwrap();
+
+        // Second sync with API down: Portal 2 uninstalled, playtime must be kept.
+        let (added, updated) = apply_steam(&mut conn, &[inst(400, "Portal")], None).unwrap();
+        assert_eq!((added, updated), (0, 1));
+        let g = list_games(&conn, &covers).unwrap().into_iter().find(|g| g.id == p2).unwrap();
+        assert_eq!(g.title, "Portal Two");
+        assert!(!g.installed);
+        assert_eq!(g.playtime_minutes, 90);
+
+        // Nothing changed -> nothing updated.
+        assert_eq!(apply_steam(&mut conn, &[inst(400, "Portal")], None).unwrap(), (0, 0));
         let _ = std::fs::remove_dir_all(covers.parent().unwrap());
     }
 

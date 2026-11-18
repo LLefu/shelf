@@ -1,0 +1,155 @@
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { ask } from "@tauri-apps/plugin-dialog";
+import { useEffect, useState } from "react";
+import { api, errorMessage } from "../api";
+import { STORES } from "../stores";
+import type { SteamSettings } from "../types";
+
+interface Props {
+  syncing: boolean;
+  onSync: () => Promise<void>;
+}
+
+export function SettingsPage({ syncing, onSync }: Props) {
+  const [steam, setSteam] = useState<SteamSettings | null>(null);
+  const [apiKey, setApiKey] = useState("");
+  const [steamId, setSteamId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    api
+      .getSteamSettings()
+      .then((s) => {
+        setSteam(s);
+        setSteamId(s.steamId ?? "");
+      })
+      .catch((e) => setStatus({ ok: false, text: errorMessage(e) }));
+  }, []);
+
+  const save = async () => {
+    setBusy(true);
+    setStatus(null);
+    try {
+      const s = await api.saveSteamSettings(apiKey.trim() || null, steamId);
+      setSteam(s);
+      setSteamId(s.steamId ?? "");
+      setApiKey("");
+      setStatus({ ok: true, text: "Connected. Syncing your Steam library…" });
+      await onSync();
+      setStatus({ ok: true, text: "Connected and synced." });
+    } catch (e) {
+      setStatus({ ok: false, text: errorMessage(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const disconnect = async () => {
+    const ok = await ask(
+      "Disconnect your Steam account?\n\nThe API key is removed from Windows Credential Manager. Your Steam games stay in Shelf, and installed ones are still detected.",
+      { title: "Disconnect Steam", kind: "warning", okLabel: "Disconnect" },
+    );
+    if (!ok) return;
+    try {
+      const s = await api.disconnectSteam();
+      setSteam(s);
+      setSteamId("");
+      setStatus({ ok: true, text: "Disconnected." });
+    } catch (e) {
+      setStatus({ ok: false, text: errorMessage(e) });
+    }
+  };
+
+  const connected = !!(steam?.hasApiKey && steam.steamId);
+
+  return (
+    <div className="settings">
+      <section className="card">
+        <header className="card-head">
+          <span className="store-dot big" style={{ background: STORES.steam.color }} />
+          <div>
+            <h2>Steam</h2>
+            <p className="muted">
+              {connected ? "Account connected" : "Not connected"} ·{" "}
+              {steam?.steamInstalled ? "Steam is installed on this PC" : "Steam not found on this PC"}
+            </p>
+          </div>
+        </header>
+
+        <p className="muted small">
+          Installed Steam games are always detected automatically. Connect your account to also see every game you own, and your
+          playtime.
+        </p>
+
+        <form
+          className="dialog-fields"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save();
+          }}
+        >
+          <label>
+            Web API key
+            <input
+              type="password"
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+              placeholder={steam?.hasApiKey ? "Saved. Leave empty to keep it" : "32-character key"}
+              autoComplete="off"
+              spellCheck={false}
+            />
+            <span className="hint">
+              Get one at{" "}
+              <a href="#" onClick={(e) => (e.preventDefault(), openUrl("https://steamcommunity.com/dev/apikey"))}>
+                steamcommunity.com/dev/apikey
+              </a>{" "}
+              (any domain name works, e.g. <code>localhost</code>). It's stored in Windows Credential Manager.
+            </span>
+          </label>
+          <label>
+            SteamID64 or profile URL
+            <input
+              value={steamId}
+              onChange={(e) => setSteamId(e.target.value)}
+              placeholder="7656119… or steamcommunity.com/id/yourname"
+              spellCheck={false}
+            />
+            <span className="hint">Your profile's "Game details" must be set to Public in Steam's privacy settings.</span>
+          </label>
+
+          {status && <p className={status.ok ? "ok" : "error"}>{status.text}</p>}
+
+          <div className="row end">
+            {connected && (
+              <button type="button" className="btn ghost danger" onClick={disconnect} disabled={busy}>
+                Disconnect
+              </button>
+            )}
+            <button
+              type="submit"
+              className="btn primary"
+              disabled={busy || !steamId.trim() || (!apiKey.trim() && !steam?.hasApiKey)}
+            >
+              {busy ? "Checking…" : connected ? "Save & sync" : "Connect"}
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <section className="card">
+        <header className="card-head">
+          <div>
+            <h2>Library</h2>
+            <p className="muted">Shelf syncs every store each time it starts.</p>
+          </div>
+        </header>
+        <div className="row">
+          <button className="btn" onClick={() => onSync()} disabled={syncing}>
+            {syncing ? "Syncing…" : "Sync now"}
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+}
