@@ -20,10 +20,11 @@ pub enum OnRedirect {
 /// Optional extras for a sign-in window.
 #[derive(Default)]
 pub struct Extras {
-    /// JavaScript run on every page of the window before the page's own scripts. Used when the
-    /// session only exists inside the page (local storage): the script navigates to a URL the
-    /// redirect check recognizes, carrying what it found.
-    pub init_script: Option<String>,
+    /// For sessions that only exist inside the page (local storage): when the page tries to go to
+    /// a URL matching `.0`, that navigation is stopped and the script `.1` runs on the page that's
+    /// still showing. The script then navigates to a URL the redirect check recognizes, carrying
+    /// what it found.
+    pub intercept: Option<(Box<dyn Fn(&Url) -> bool + Send>, String)>,
     /// More URLs whose cookies to collect with [`OnRedirect::Load`], besides the redirect's own.
     pub cookie_urls: Vec<String>,
 }
@@ -63,11 +64,20 @@ pub async fn sign_in_with(
     }
     let (tx, rx) = mpsc::channel::<Url>();
     let block = matches!(on_redirect, OnRedirect::Block);
-    let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(start.parse().map_err(|_| Error("Bad login URL".into()))?))
+    let (intercept_tx, intercept_rx) = mpsc::channel::<()>();
+    let (intercept_match, intercept_script) = match extras.intercept {
+        Some((m, s)) => (Some(m), Some(s)),
+        None => (None, None),
+    };
+    let window = WebviewWindowBuilder::new(app, label, WebviewUrl::External(start.parse().map_err(|_| Error("Bad login URL".into()))?))
         .title(title)
         .inner_size(520.0, 760.0)
         .center()
         .on_navigation(move |url| {
+            if intercept_match.as_ref().is_some_and(|m| m(url)) {
+                let _ = intercept_tx.send(());
+                return false;
+            }
             if is_redirect(url) {
                 let _ = tx.send(url.clone());
                 return !block;
@@ -76,14 +86,16 @@ pub async fn sign_in_with(
         })
         // "Sign in with Google/Apple/Steam…" buttons open the provider in a popup that reports back
         // to the login page; let those open as ordinary popups of this window.
-        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Allow);
-    if let Some(script) = &extras.init_script {
-        builder = builder.initialization_script(script);
-    }
-    let window = builder.build()?;
+        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Allow)
+        .build()?;
 
     for _ in 0..1200 {
         tokio::time::sleep(Duration::from_millis(500)).await;
+        if intercept_rx.try_recv().is_ok() {
+            if let Some(script) = &intercept_script {
+                let _ = window.eval(script);
+            }
+        }
         if let Ok(url) = rx.try_recv() {
             let (cookie_header, cookies) = match on_redirect {
                 OnRedirect::Block => (String::new(), Vec::new()),

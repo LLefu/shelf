@@ -24,15 +24,10 @@ const HANDOFF_PATH: &str = "/shelf-signed-in";
 /// Ubisoft tickets last a few hours; renew well before that.
 const TICKET_TTL: i64 = 2 * 3600;
 
-/// After the login, Ubisoft's page lands on /ready; like GOG Galaxy's plugin, move on to
-/// /change_domain/, where the session is in local storage, and hand it over via the URL.
+/// When the login finishes, Ubisoft's page heads for its `nextUrl` (/ready, which no longer
+/// exists). Shelf stops that navigation and runs this on the login page, whose local storage now
+/// holds the session, to hand it over via a URL Shelf recognizes.
 const HANDOFF_SCRIPT: &str = r#"(function () {
-  if (location.hostname !== "connect.ubisoft.com") return;
-  if (location.pathname.indexOf("/ready") === 0) {
-    location.replace("https://connect.ubisoft.com/change_domain/");
-    return;
-  }
-  if (location.pathname.indexOf("/change_domain") !== 0) return;
   var tries = 0;
   var timer = setInterval(function () {
     var login = localStorage.getItem("PRODloginData");
@@ -66,7 +61,13 @@ pub async fn sign_in(app: &AppHandle, client: &reqwest::Client) -> Result<Option
         &start,
         |u: &Url| u.host_str() == Some("connect.ubisoft.com") && u.path().starts_with(HANDOFF_PATH),
         OnRedirect::Block,
-        Extras { init_script: Some(HANDOFF_SCRIPT.into()), ..Default::default() },
+        Extras {
+            intercept: Some((
+                Box::new(|u: &Url| u.host_str() == Some("connect.ubisoft.com") && u.path().starts_with("/ready")),
+                HANDOFF_SCRIPT.into(),
+            )),
+            ..Default::default()
+        },
     )
     .await?;
     let data = redirect.url.query_pairs().find(|(k, _)| k == "d").map(|(_, v)| v.into_owned()).unwrap_or_default();
