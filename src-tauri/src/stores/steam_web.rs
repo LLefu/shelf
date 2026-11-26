@@ -17,7 +17,11 @@ use std::collections::HashSet;
 const API: &str = "https://api.steampowered.com";
 const AUTH: &str = "https://api.steampowered.com/IAuthenticationService";
 /// EAuthTokenPlatformType: web browser tokens work for the store/family web APIs.
-const PLATFORM_WEB: &str = "2";
+/// Sign in as the Steam mobile app: since 2025 Steam only renews access tokens for mobile-app sign-ins
+/// (web-browser ones fail with AccessDenied once their first 24-hour token runs out).
+const PLATFORM_MOBILE: &str = "3";
+const MOBILE_USER_AGENT: &str = "okhttp/4.9.2";
+const MOBILE_COOKIE: &str = "mobileClient=android; mobileClientVersion=777777 3.10.3";
 const DEVICE_NAME: &str = "Shelf";
 
 // ---------- tokens ----------
@@ -52,6 +56,13 @@ pub async fn access_token(client: &reqwest::Client) -> Result<Option<String>> {
     if !is_fresh(&refresh) {
         return Err("Your Steam sign-in expired. Sign in again in Settings.".into());
     }
+    // Sign-ins from before the switch to the mobile-app platform can't be renewed anymore.
+    let mobile = jwt_claims(&refresh)
+        .and_then(|c| c.get("aud").and_then(Value::as_array).map(|a| a.iter().any(|v| v.as_str() == Some("mobile"))))
+        .unwrap_or(false);
+    if !mobile {
+        return Err("Steam needs you to sign in once more (Shelf now signs in like the Steam app, so it stays signed in). Sign in again in Settings.".into());
+    }
     let steam_id = token_steam_id(&refresh).ok_or("Invalid Steam sign-in, sign in again in Settings")?;
     let r: GenerateToken = post(client, "GenerateAccessTokenForApp", &[("refresh_token", &refresh), ("steamid", &steam_id)])
         .await
@@ -82,6 +93,8 @@ struct Envelope<T> {
 async fn post<T: serde::de::DeserializeOwned>(client: &reqwest::Client, method: &str, form: &[(&str, &str)]) -> Result<T> {
     let resp = client
         .post(format!("{AUTH}/{method}/v1/"))
+        .header(reqwest::header::USER_AGENT, MOBILE_USER_AGENT)
+        .header(reqwest::header::COOKIE, MOBILE_COOKIE)
         .form(form)
         .send()
         .await
@@ -191,7 +204,7 @@ impl From<BeginResponse> for LoginSession {
 
 pub async fn begin_qr(client: &reqwest::Client) -> Result<LoginSession> {
     let r: BeginResponse =
-        post(client, "BeginAuthSessionViaQR", &[("device_friendly_name", DEVICE_NAME), ("platform_type", PLATFORM_WEB)]).await?;
+        post(client, "BeginAuthSessionViaQR", &[("device_friendly_name", DEVICE_NAME), ("platform_type", PLATFORM_MOBILE)]).await?;
     Ok(r.into())
 }
 
@@ -227,9 +240,9 @@ pub async fn begin_password(client: &reqwest::Client, account: &str, password: &
             ("encryption_timestamp", &timestamp),
             ("remember_login", "true"),
             ("persistence", "1"),
-            ("website_id", "Store"),
+            ("website_id", "Mobile"),
             ("device_friendly_name", DEVICE_NAME),
-            ("platform_type", PLATFORM_WEB),
+            ("platform_type", PLATFORM_MOBILE),
         ],
     )
     .await?;
@@ -598,6 +611,29 @@ mod progress_live {
             let p = super::achievements_progress(&c, &token, &me, &[620, 4000, 105600]).await.unwrap();
             println!("{p:?}");
             assert_eq!(p.len(), 3);
+        });
+    }
+}
+
+#[cfg(test)]
+mod renew_live {
+    /// Why renewing fails (prints claims and Steam's error, never the tokens):
+    /// `cargo test steam_renew_live -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn steam_renew_live() {
+        tauri::async_runtime::block_on(async {
+            let refresh = crate::secrets::get(crate::secrets::STEAM_REFRESH_TOKEN).unwrap().expect("not signed in");
+            let c = super::jwt_claims(&refresh).unwrap();
+            println!("refresh exp={:?} aud={:?} now={}", c.get("exp"), c.get("aud"), crate::db::now());
+            let id = super::token_steam_id(&refresh).unwrap();
+            let r: crate::error::Result<super::GenerateToken> = super::post(
+                &reqwest::Client::new(),
+                "GenerateAccessTokenForApp",
+                &[("refresh_token", &refresh), ("steamid", &id)],
+            )
+            .await;
+            println!("renew: {:?}", r.map(|t| t.access_token.is_some()));
         });
     }
 }
