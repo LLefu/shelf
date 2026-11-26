@@ -1,0 +1,12 @@
+{
+  "name": "shelf-branding-tools",
+  "private": true,
+  "type": "module",
+  "description": "Turns the generated mascot art in ../source into the app's icons and images.",
+  "scripts": {
+    "build": "node process.mjs"
+  },
+  "devDependencies": {
+    "sharp": "0.34.4"
+  }
+}

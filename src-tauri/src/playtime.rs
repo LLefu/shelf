@@ -333,7 +333,9 @@ pub fn spawn_service(app: AppHandle, roots: Receiver<(i64, i64, u32)>) {
                 .collect();
 
             let state = app.state::<AppState>();
-            for event in watcher.update(&procs, &games) {
+            let events = watcher.update(&procs, &games);
+            let changed = !events.is_empty();
+            for event in events {
                 match event {
                     Event::Started { game_id, source_id, since } => {
                         let t = now();
@@ -368,6 +370,10 @@ pub fn spawn_service(app: AppHandle, roots: Receiver<(i64, i64, u32)>) {
 
             // For "Quit game": which processes make up each running game right now.
             *state.game_processes() = watcher.playing_processes();
+            // The tray cat wakes up while something is playing.
+            if changed {
+                crate::tray::update(&app, &playing_titles(&state));
+            }
 
             if last_save.elapsed() >= SAVE_EVERY && !sessions.is_empty() {
                 let conn = state.conn();
@@ -378,6 +384,15 @@ pub fn spawn_service(app: AppHandle, roots: Receiver<(i64, i64, u32)>) {
             }
         }
     });
+}
+
+/// Titles of the games playing right now.
+fn playing_titles(state: &AppState) -> Vec<String> {
+    let ids: Vec<i64> = state.running().keys().copied().collect();
+    let conn = state.conn();
+    ids.iter()
+        .filter_map(|id| conn.query_row("SELECT title FROM game WHERE id = ?1", [id], |r| r.get(0)).ok())
+        .collect()
 }
 
 /// Installed games and the folder to watch for each: a manual game's exe folder, a store game's

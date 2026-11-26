@@ -14,6 +14,8 @@ import { Sidebar } from "./components/Sidebar";
 import { ADDABLE_RE, targetFromFile, type LaunchTarget } from "./launchTarget";
 import { STORES, canInstall, installStore } from "./stores";
 import type { Collection, Game, QuitState, RunningGame, SortKey, SteamSettings, View } from "./types";
+import catCurious from "./assets/brand/cat-curious.png";
+import catPeek from "./assets/brand/cat-peek.png";
 import "./App.css";
 
 const SORTS: { key: SortKey; label: string }[] = [
@@ -440,6 +442,12 @@ export default function App() {
         <section className="grid-scroll">
           {loaded && games.length === 0 ? (
             <div className="empty">
+              <img
+                className={syncing ? "empty-art small" : "empty-art"}
+                src={syncing ? catCurious : catPeek}
+                alt=""
+                draggable={false}
+              />
               <h2>Your shelf is empty</h2>
               <p className="muted">
                 {syncing
@@ -457,6 +465,7 @@ export default function App() {
             </div>
           ) : loaded && visibleGames.length === 0 ? (
             <div className="empty">
+              <img className="empty-art small" src={catCurious} alt="" draggable={false} />
               <p className="muted">{search ? `No games match "${search}".` : "Nothing here yet."}</p>
             </div>
           ) : (

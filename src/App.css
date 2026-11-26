@@ -96,11 +96,11 @@ select {
 }
 
 .brand-mark {
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  background: linear-gradient(135deg, var(--accent), #4fc3ff);
-  box-shadow: 0 0 18px rgb(139 108 255 / 0.45);
+  display: block;
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  filter: drop-shadow(0 0 10px rgb(139 108 255 / 0.35));
 }
 
 .sidebar nav {
@@ -759,6 +759,15 @@ select {
 .empty h2 {
   margin: 0;
   font-size: 20px;
+}
+.empty-art {
+  width: min(420px, 70%);
+  height: auto;
+  margin-bottom: 8px;
+  user-select: none;
+}
+.empty-art.small {
+  width: 140px;
 }
 .empty p {
   margin: 0 0 12px;

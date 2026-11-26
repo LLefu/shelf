@@ -3,8 +3,11 @@
 
 use crate::{library, AppState};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::image::Image;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, WindowEvent};
+
+const TRAY_ID: &str = "main";
 
 pub const CLOSE_TO_TRAY_SETTING: &str = "closeToTray";
 
@@ -12,7 +15,8 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Open Shelf", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Shelf", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &PredefinedMenuItem::separator(app)?, &quit])?;
-    let mut tray = TrayIconBuilder::with_id("main")
+    let tray = TrayIconBuilder::with_id(TRAY_ID)
+        .icon(icon(app, false))
         .tooltip("Shelf")
         .menu(&menu)
         .show_menu_on_left_click(false)
@@ -26,11 +30,30 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
                 show_main(tray.app_handle());
             }
         });
-    if let Some(icon) = app.default_window_icon() {
-        tray = tray.icon(icon.clone());
-    }
     tray.build(app)?;
     Ok(())
+}
+
+/// The mascot for the tray: asleep when idle, awake while a game is playing. The 64 px version
+/// for scaled displays (the tray icon is 16 px times the display scale).
+fn icon(app: &AppHandle, playing: bool) -> Image<'static> {
+    let hidpi = app.get_webview_window("main").and_then(|w| w.scale_factor().ok()).is_some_and(|s| s > 1.0);
+    let bytes: &'static [u8] = match (playing, hidpi) {
+        (false, false) => include_bytes!("../icons/tray-idle.png"),
+        (false, true) => include_bytes!("../icons/tray-idle@2x.png"),
+        (true, false) => include_bytes!("../icons/tray-playing.png"),
+        (true, true) => include_bytes!("../icons/tray-playing@2x.png"),
+    };
+    Image::from_bytes(bytes).expect("bundled tray icon")
+}
+
+/// Updates the tray for the games playing right now: the cat wakes up, and the tooltip says what's
+/// being played.
+pub fn update(app: &AppHandle, playing: &[String]) {
+    let Some(tray) = app.tray_by_id(TRAY_ID) else { return };
+    let _ = tray.set_icon(Some(icon(app, !playing.is_empty())));
+    let tooltip = if playing.is_empty() { "Shelf".to_string() } else { format!("Shelf · Playing {}", playing.join(", ")) };
+    let _ = tray.set_tooltip(Some(tooltip));
 }
 
 /// Brings the main window back (from the tray, minimized, or behind other windows).
