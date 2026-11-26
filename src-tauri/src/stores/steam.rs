@@ -226,7 +226,8 @@ pub async fn find_app_by_title(client: &reqwest::Client, title: &str) -> Option<
 
 pub fn normalize_title(s: &str) -> String {
     s.chars()
-        .filter(|c| !matches!(c, '™' | '®' | '©'))
+        // Apostrophes vanish rather than split words: "Assassin's" and "Assassins" are one title.
+        .filter(|c| !matches!(c, '™' | '®' | '©' | '\'' | '’' | '‘' | '`'))
         .map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { ' ' })
         .collect::<String>()
         .split_whitespace()

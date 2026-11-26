@@ -185,7 +185,7 @@ mod tests {
         assert_eq!(base("Rise of the Tomb Raider: 20 Year Celebration"), "rise of the tomb raider");
         assert_eq!(base("The Witcher 3: Wild Hunt - Game of the Year Edition"), "the witcher 3 wild hunt");
         // Different products, and titles without a label, stay as they are.
-        assert_eq!(base("Hellblade: Senua's Sacrifice VR Edition"), "hellblade senua s sacrifice vr edition");
+        assert_eq!(base("Hellblade: Senua's Sacrifice VR Edition"), "hellblade senuas sacrifice vr edition");
         assert_eq!(base("Mass Effect Legendary Edition"), "mass effect legendary edition");
         assert_eq!(base("Dying Light 2: Reloaded Edition"), "dying light 2 reloaded edition");
         assert_eq!(base("Edition"), "edition");

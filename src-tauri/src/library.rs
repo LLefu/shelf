@@ -774,7 +774,13 @@ pub fn merge_edition_splits(conn: &mut Connection, covers_dir: &Path) -> Result<
         let (keep, merge) = match (a.1 == base, b.1 == base) {
             (true, false) => (a.0, b.0),
             (false, true) => (b.0, a.0),
-            _ => continue,
+            // Same title once normalized ("Assassins Creed" / "Assassin's Creed®"): keep the card
+            // with more stores, else the older one.
+            (true, true) => {
+                let (sa, sb) = (stores_of(a.0)?.len(), stores_of(b.0)?.len());
+                if sa > sb || (sa == sb && a.0 < b.0) { (a.0, b.0) } else { (b.0, a.0) }
+            }
+            (false, false) => continue,
         };
         let (keep_stores, merge_stores) = (stores_of(keep)?, stores_of(merge)?);
         if merge_stores.is_empty() || merge_stores.iter().any(|s| keep_stores.contains(s)) {
@@ -1016,6 +1022,19 @@ mod tests {
         let sottr = games.iter().find(|g| g.title == "Shadow of the Tomb Raider").unwrap();
         assert_eq!((sottr.sources.len(), sottr.playtime_minutes, sottr.favorite), (2, 105, true));
         assert_eq!(merge_edition_splits(&mut conn, &covers).unwrap(), 0, "nothing left to join");
+
+        // Spelled with and without an apostrophe: the same game, joined into one card.
+        let (_, _) = apply_store(&mut conn, "ubisoft", &[entry("acs", "Assassin's Creed® Syndicate")], &covers).unwrap();
+        apply_store(&mut conn, "gog", &[entry("acs", "Assassins Creed Syndicate")], &covers).unwrap();
+        let games = list_games(&conn, &covers).unwrap();
+        assert_eq!(games.iter().filter(|g| g.title.contains("Syndicate")).count(), 1, "matched on creation");
+        conn.execute("INSERT INTO game (title, sort_title, added_at) VALUES ('Assassins Creed Syndicate', 'a', 0)", []).unwrap();
+        let split = conn.last_insert_rowid();
+        conn.execute("INSERT INTO game_source (game_id, store, store_game_id) VALUES (?1, 'epic', 'acs')", [split]).unwrap();
+        assert_eq!(merge_edition_splits(&mut conn, &covers).unwrap(), 1, "an existing split card is joined");
+        let games = list_games(&conn, &covers).unwrap();
+        let acs: Vec<_> = games.iter().filter(|g| g.title.contains("Syndicate")).collect();
+        assert_eq!((acs.len(), acs[0].sources.len()), (1, 3));
     }
 
     #[test]
