@@ -55,6 +55,9 @@ pub async fn sync_all(app: &AppHandle) -> Result<SyncReport> {
         }
     }
 
+    // Cards split only by an edition label ("X" / "X: Definitive Edition") become one.
+    report.updated += library::merge_edition_splits(&mut state.conn(), &state.covers_dir)?;
+
     spawn_art_fetch(app.clone());
     Ok(report)
 }

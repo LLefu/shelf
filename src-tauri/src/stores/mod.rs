@@ -90,7 +90,39 @@ pub enum Kind {
 /// Words that mark a test build of a game ("Satisfactory Experimental", "Rust - Staging Branch").
 const VARIANT_MARKERS: &[&str] = &["experimental", "playtest", "staging", "unstable", "ptr"];
 /// Words that may follow a marker ("… Public Test Server", "… Staging Branch").
-const VARIANT_TAIL: &[&str] = &["experimental", "playtest", "staging", "unstable", "ptr", "public", "test", "beta", "branch", "build", "server", "client", "version"];
+const VARIANT_TAIL: &[&str] = &["experimental", "playtest", "staging", "unstable", "ptr", "public", "test", "testing", "beta", "branch", "build", "server", "client", "version"];
+
+/// Last words that mark an edition label ("… Definitive Edition", "… 20 Year Celebration").
+const EDITION_ENDINGS: &[&str] = &["edition", "celebration", "goty"];
+/// Words an edition label may consist of (besides numbers). Deliberately leaves out words that
+/// usually name a different product ("VR Edition", "Legendary Edition" remasters).
+const EDITION_WORDS: &[&str] = &[
+    "edition", "celebration", "goty", "game", "of", "the", "year", "definitive", "complete", "deluxe", "digital",
+    "ultimate", "gold", "standard", "premium", "special", "anniversary", "collector", "collectors", "s", "enhanced",
+];
+
+/// A normalized title without a trailing edition label: "shadow of the tomb raider definitive
+/// edition" -> "shadow of the tomb raider". Titles without one come back unchanged.
+pub fn edition_base(normalized: &str) -> String {
+    let words: Vec<&str> = normalized.split(' ').filter(|w| !w.is_empty()).collect();
+    if !words.last().is_some_and(|w| EDITION_ENDINGS.contains(w)) {
+        return words.join(" ");
+    }
+    let mut keep = words.len() - 1;
+    while keep > 1 {
+        let w = words[keep - 1];
+        if EDITION_WORDS.contains(&w) || w.chars().all(|c| c.is_ascii_digit()) {
+            keep -= 1;
+        } else {
+            break;
+        }
+    }
+    // A bare "… Edition" ("VR Edition") names a product, not an edition label.
+    if keep == words.len() - 1 && words[keep] == "edition" {
+        return words.join(" ");
+    }
+    words[..keep].join(" ")
+}
 
 /// Classifies an item by its name alone. Generic rules, nothing game-specific.
 pub fn classify_title(title: &str) -> Kind {
@@ -105,7 +137,7 @@ pub fn classify_title(title: &str) -> Kind {
     let starts_variant = |i: usize| {
         let w = words[i];
         VARIANT_MARKERS.contains(&w)
-            || (w == "public" && words.get(i + 1) == Some(&"test"))
+            || (w == "public" && matches!(words.get(i + 1), Some(&"test") | Some(&"testing")))
             || (w == "test" && (i + 1 == words.len() || words.get(i + 1) == Some(&"server")))
             || (w == "beta" && i + 1 == words.len())
     };
@@ -133,6 +165,7 @@ mod tests {
         assert_eq!(classify_title("Fallout 76 Public Test Server"), variant("fallout 76"));
         assert_eq!(classify_title("Hell Let Loose Vietnam: Playtest"), variant("hell let loose vietnam"));
         assert_eq!(classify_title("Bigscreen Beta"), variant("bigscreen"));
+        assert_eq!(classify_title("Chivalry 2 - Public Testing"), variant("chivalry 2"));
         assert_eq!(classify_title("Waltz of the Wizard (Legacy demo)"), Kind::Drop);
         assert_eq!(classify_title("ARK Dedicated Server"), Kind::Drop);
         // Real games that merely contain such words stay games.
@@ -141,5 +174,21 @@ mod tests {
         assert_eq!(classify_title("Beta Decay Adventures"), Kind::Game);
         assert_eq!(classify_title("The Experimental Lab of Doom"), Kind::Game);
         assert_eq!(classify_title("Test Drive Unlimited"), Kind::Game);
+    }
+
+    #[test]
+    fn strips_edition_labels() {
+        use super::{edition_base, steam::normalize_title as n};
+        let base = |s: &str| edition_base(&n(s));
+        assert_eq!(base("Shadow of the Tomb Raider: Definitive Edition"), "shadow of the tomb raider");
+        assert_eq!(base("Tomb Raider GAME OF THE YEAR EDITION"), "tomb raider");
+        assert_eq!(base("Rise of the Tomb Raider: 20 Year Celebration"), "rise of the tomb raider");
+        assert_eq!(base("The Witcher 3: Wild Hunt - Game of the Year Edition"), "the witcher 3 wild hunt");
+        // Different products, and titles without a label, stay as they are.
+        assert_eq!(base("Hellblade: Senua's Sacrifice VR Edition"), "hellblade senua s sacrifice vr edition");
+        assert_eq!(base("Mass Effect Legendary Edition"), "mass effect legendary edition");
+        assert_eq!(base("Dying Light 2: Reloaded Edition"), "dying light 2 reloaded edition");
+        assert_eq!(base("Edition"), "edition");
+        assert_eq!(base("Elden Ring"), "elden ring");
     }
 }

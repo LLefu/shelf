@@ -370,18 +370,28 @@ pub fn save_catalog(conn: &Connection, store: &str, item_id: &str, title: Option
 }
 
 /// Normalized title -> game id, for merging copies of the same game from different stores.
-/// Titles shared by several games are ambiguous and left out.
+/// Titles shared by several games are ambiguous (`None`). Each game is also indexed under
+/// [`base_key`], so "X: Definitive Edition" on one store finds plain "X" on another.
 fn title_index(tx: &rusqlite::Transaction) -> Result<HashMap<String, Option<i64>>> {
     let mut index: HashMap<String, Option<i64>> = HashMap::new();
     let mut stmt = tx.prepare("SELECT id, title FROM game")?;
     for row in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
         let (id, title) = row?;
-        index
-            .entry(crate::stores::steam::normalize_title(&title))
-            .and_modify(|v| *v = None)
-            .or_insert(Some(id));
+        index_title(&mut index, &title, id);
     }
     Ok(index)
+}
+
+fn index_title(index: &mut HashMap<String, Option<i64>>, title: &str, id: i64) {
+    let key = crate::stores::steam::normalize_title(title);
+    for k in [base_key(&key), key] {
+        index.entry(k).and_modify(|v| *v = if *v == Some(id) { Some(id) } else { None }).or_insert(Some(id));
+    }
+}
+
+/// Index key for a title without its edition label (kept apart from exact titles).
+fn base_key(normalized: &str) -> String {
+    format!("~{}", crate::stores::edition_base(normalized))
 }
 
 /// The game a new store copy belongs to: an existing game with the same title that doesn't have a
@@ -393,7 +403,12 @@ fn game_for_new_source(
     title: &str,
 ) -> Result<i64> {
     let key = crate::stores::steam::normalize_title(title);
-    if let Some(Some(game_id)) = index.get(&key).copied() {
+    // The exact title first; only if no game has it, the title without its edition label.
+    let candidate = match index.get(&key).copied() {
+        Some(found) => found,
+        None => index.get(&base_key(&key)).copied().flatten(),
+    };
+    if let Some(game_id) = candidate {
         let has_store: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM game_source WHERE game_id = ?1 AND store = ?2)",
             params![game_id, store],
@@ -405,7 +420,7 @@ fn game_for_new_source(
     }
     tx.execute("INSERT INTO game (title, sort_title, added_at) VALUES (?1, ?2, ?3)", params![title, sort_title(title), now()])?;
     let id = tx.last_insert_rowid();
-    index.entry(key).and_modify(|v| *v = None).or_insert(Some(id));
+    index_title(index, title, id);
     Ok(id)
 }
 
@@ -730,6 +745,55 @@ fn move_to_game(tx: &rusqlite::Transaction, source_id: i64, game_id: i64, varian
     delete_if_orphan(tx, old, removed_art)
 }
 
+/// Joins cards that are the same game under different edition labels ("X" on Steam and
+/// "X: Definitive Edition" on Epic) and were created before they could be matched. Only when
+/// exactly two cards share the base title, one of them is the plain title, and no store has a
+/// copy on both. The plain card stays; the other's copies, collections and favorite move to it.
+/// Returns how many cards were joined.
+pub fn merge_edition_splits(conn: &mut Connection, covers_dir: &Path) -> Result<usize> {
+    let tx = conn.transaction()?;
+    let cards: Vec<(i64, String)> = tx
+        .prepare("SELECT id, title FROM game")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut groups: HashMap<String, Vec<(i64, String)>> = HashMap::new();
+    for (id, title) in cards {
+        let key = crate::stores::steam::normalize_title(&title);
+        groups.entry(crate::stores::edition_base(&key)).or_default().push((id, key));
+    }
+    let stores_of = |id: i64| -> Result<Vec<String>> {
+        Ok(tx
+            .prepare("SELECT DISTINCT store FROM game_source WHERE game_id = ?1 AND variant = 0")?
+            .query_map([id], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    };
+    let mut removed_art = Vec::new();
+    let mut joined = 0;
+    for (base, cards) in groups {
+        let [a, b] = cards.as_slice() else { continue };
+        let (keep, merge) = match (a.1 == base, b.1 == base) {
+            (true, false) => (a.0, b.0),
+            (false, true) => (b.0, a.0),
+            _ => continue,
+        };
+        let (keep_stores, merge_stores) = (stores_of(keep)?, stores_of(merge)?);
+        if merge_stores.is_empty() || merge_stores.iter().any(|s| keep_stores.contains(s)) {
+            continue;
+        }
+        tx.execute("INSERT OR IGNORE INTO collection_game (collection_id, game_id) SELECT collection_id, ?2 FROM collection_game WHERE game_id = ?1", params![merge, keep])?;
+        tx.execute("UPDATE game SET favorite = MAX(favorite, (SELECT favorite FROM game WHERE id = ?1)) WHERE id = ?2", params![merge, keep])?;
+        tx.execute("UPDATE play_session SET game_id = ?2 WHERE game_id = ?1", params![merge, keep])?;
+        tx.execute("UPDATE game_source SET game_id = ?2 WHERE game_id = ?1", params![merge, keep])?;
+        delete_if_orphan(&tx, merge, &mut removed_art)?;
+        joined += 1;
+    }
+    tx.commit()?;
+    for f in removed_art {
+        let _ = std::fs::remove_file(covers_dir.join(f));
+    }
+    Ok(joined)
+}
+
 /// Deletes a store copy, and the game itself if that was its last copy (collecting its image files).
 fn remove_source(tx: &rusqlite::Transaction, source_id: i64, removed_art: &mut Vec<String>) -> Result<()> {
     let game_id: i64 = tx.query_row("SELECT game_id FROM game_source WHERE id = ?1", [source_id], |r| r.get(0))?;
@@ -908,6 +972,50 @@ mod tests {
         apply_steam(&mut conn, &[], Some(&[g(60, "Mine", 10)]), Some(&[]), &keep, &covers).unwrap();
         assert!(!list_games(&conn, &covers).unwrap().iter().any(|x| x.title == "Borrowed"));
         let _ = std::fs::remove_dir_all(covers.parent().unwrap());
+    }
+
+    #[test]
+    fn edition_labels_merge_into_the_base_game() {
+        use crate::stores::steam::OwnedGame;
+        use crate::stores::StoreEntry;
+        let (mut conn, covers, _) = setup();
+        let keep = |id: &str, name: &str| crate::stores::steam::kind(id.parse().unwrap_or(0), name, None);
+        let owned = |appid: u32, name: &str| OwnedGame { appid, name: name.into(), playtime_minutes: 60, last_played: None };
+        apply_steam(&mut conn, &[], Some(&[owned(1, "Tomb Raider"), owned(2, "Mass Effect")]), None, &keep, &covers).unwrap();
+        let entry = |id: &str, title: &str| StoreEntry {
+            id: id.into(),
+            title: title.into(),
+            installed: None,
+            playtime_minutes: Some(30),
+            last_played: None,
+            launch_uri: None,
+            art_url: None,
+            variant_of: None,
+        };
+        // A new Epic copy with an edition label joins the plain Steam card; a different product doesn't.
+        apply_store(&mut conn, "epic", &[entry("tr", "Tomb Raider GAME OF THE YEAR EDITION"), entry("me", "Mass Effect Legendary Edition")], &covers)
+            .unwrap();
+        let games = list_games(&conn, &covers).unwrap();
+        assert_eq!(games.len(), 3);
+        assert_eq!(games.iter().find(|g| g.title == "Tomb Raider").unwrap().playtime_minutes, 90);
+
+        // Cards split before this rule existed are joined by the merge pass (keeping the plain title).
+        for (title, store, minutes, favorite) in [("Shadow of the Tomb Raider: Definitive Edition", "epic", 45, 1), ("Shadow of the Tomb Raider", "steam", 60, 0)] {
+            conn.execute("INSERT INTO game (title, sort_title, added_at, favorite) VALUES (?1, ?1, 0, ?2)", params![title, favorite]).unwrap();
+            let id = conn.last_insert_rowid();
+            conn.execute(
+                "INSERT INTO game_source (game_id, store, store_game_id, store_playtime_minutes) VALUES (?1, ?2, 'sottr', ?3)",
+                params![id, store, minutes],
+            )
+            .unwrap();
+        }
+        assert_eq!(list_games(&conn, &covers).unwrap().len(), 5);
+        assert_eq!(merge_edition_splits(&mut conn, &covers).unwrap(), 1);
+        let games = list_games(&conn, &covers).unwrap();
+        assert_eq!(games.len(), 4);
+        let sottr = games.iter().find(|g| g.title == "Shadow of the Tomb Raider").unwrap();
+        assert_eq!((sottr.sources.len(), sottr.playtime_minutes, sottr.favorite), (2, 105, true));
+        assert_eq!(merge_edition_splits(&mut conn, &covers).unwrap(), 0, "nothing left to join");
     }
 
     #[test]
