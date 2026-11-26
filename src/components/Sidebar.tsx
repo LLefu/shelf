@@ -2,6 +2,7 @@ import { useState } from "react";
 import { STORES, STORE_ORDER } from "../stores";
 import type { Collection, Game, StoreId, View } from "../types";
 import { Icon } from "./Icon";
+import { NowPlaying } from "./NowPlaying";
 import { StoreIcon } from "./StoreIcon";
 
 interface Props {
@@ -12,9 +13,12 @@ interface Props {
   onCreateCollection: (name: string) => Promise<boolean>;
   onCollectionMenu: (c: Collection, x: number, y: number) => void;
   syncing: boolean;
+  /** Running games -> session start (unix seconds). */
+  running: Map<number, number>;
+  onGameMenu: (game: Game, x: number, y: number) => void;
 }
 
-export function Sidebar({ games, collections, view, onView, onCreateCollection, onCollectionMenu, syncing }: Props) {
+export function Sidebar({ games, collections, view, onView, onCreateCollection, onCollectionMenu, syncing, running, onGameMenu }: Props) {
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
 
@@ -106,6 +110,16 @@ export function Sidebar({ games, collections, view, onView, onCreateCollection, 
           </button>
         )}
       </nav>
+
+      <NowPlaying
+        playing={[...running]
+          .sort((a, b) => b[1] - a[1])
+          .flatMap(([id, startedAt]) => {
+            const game = games.find((g) => g.id === id);
+            return game ? [{ game, startedAt }] : [];
+          })}
+        onContextMenu={onGameMenu}
+      />
 
       <div className="sidebar-footer">
         <button className={`nav-item${view.kind === "settings" ? " active" : ""}`} onClick={() => onView({ kind: "settings" })}>

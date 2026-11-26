@@ -13,7 +13,7 @@ import { SettingsPage } from "./components/SettingsPage";
 import { Sidebar } from "./components/Sidebar";
 import { ADDABLE_RE, targetFromFile, type LaunchTarget } from "./launchTarget";
 import { STORES, canInstall, installStore } from "./stores";
-import type { Collection, Game, SortKey, SteamSettings, View } from "./types";
+import type { Collection, Game, RunningGame, SortKey, SteamSettings, View } from "./types";
 import "./App.css";
 
 const SORTS: { key: SortKey; label: string }[] = [
@@ -29,7 +29,8 @@ type MenuState = { x: number; y: number; items: MenuItem[] } | null;
 export default function App() {
   const [games, setGames] = useState<Game[]>([]);
   const [collections, setCollections] = useState<Collection[]>([]);
-  const [running, setRunning] = useState<Set<number>>(new Set());
+  // Running games -> when their session started (unix seconds).
+  const [running, setRunning] = useState<Map<number, number>>(new Map());
   const [loaded, setLoaded] = useState(false);
   const [view, setView] = useState<View>({ kind: "all" });
   const [search, setSearch] = useState("");
@@ -90,7 +91,7 @@ export default function App() {
         if (settings.installedOnly) setInstalledOnly(settings.installedOnly === "true");
         if (settings.tileSize) setTileSize(Number(settings.tileSize));
         await refresh();
-        setRunning(new Set(await api.runningGames()));
+        setRunning(new Map((await api.runningGames()).map((r) => [r.gameId, r.startedAt])));
         setSteam(await api.getSteamSettings());
       } catch (e) {
         showError(e);
@@ -106,10 +107,10 @@ export default function App() {
       listen<string[]>("sync-finished", (e) => {
         if (e.payload.length) setToast(e.payload.join("\n"));
       }),
-      listen<number>("game-started", (e) => setRunning((r) => new Set(r).add(e.payload))),
+      listen<RunningGame>("game-started", (e) => setRunning((r) => new Map(r).set(e.payload.gameId, e.payload.startedAt))),
       listen<number>("game-stopped", (e) => {
         setRunning((r) => {
-          const next = new Set(r);
+          const next = new Map(r);
           next.delete(e.payload);
           return next;
         });
@@ -338,6 +339,8 @@ export default function App() {
         onCreateCollection={createCollection}
         onCollectionMenu={openCollectionMenu}
         syncing={syncing}
+        running={running}
+        onGameMenu={openGameMenu}
       />
 
       {view.kind === "settings" ? (

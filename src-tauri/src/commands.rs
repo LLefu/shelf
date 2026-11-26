@@ -178,9 +178,17 @@ pub fn launch_game(app: AppHandle, game_id: i64, source_id: Option<i64>) -> Resu
     launcher::launch(&app, game_id, source_id)
 }
 
+/// A game that is running right now, and when this session started (unix seconds).
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunningGame {
+    pub game_id: i64,
+    pub started_at: i64,
+}
+
 #[tauri::command]
-pub fn running_games(state: State<AppState>) -> Vec<i64> {
-    state.running().keys().copied().collect()
+pub fn running_games(state: State<AppState>) -> Vec<RunningGame> {
+    state.running().iter().map(|(&game_id, &started_at)| RunningGame { game_id, started_at }).collect()
 }
 
 #[tauri::command]

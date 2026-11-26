@@ -7,6 +7,7 @@ import type {
   LoginSession,
   ManualGameInput,
   PollResult,
+  RunningGame,
   SgdbGame,
   SgdbGrid,
   SteamSettings,
@@ -49,7 +50,7 @@ export const api = {
     invoke<{ name: string; target: string; arguments: string | null; workingDir: string | null }>("resolve_shortcut", { path }),
   launchGame:(gameId: number, sourceId?: number) =>
     invoke<void>("launch_game", { gameId, sourceId: sourceId ?? null }),
-  runningGames: () => invoke<number[]>("running_games"),
+  runningGames: () => invoke<RunningGame[]>("running_games"),
   listCollections: () => invoke<Collection[]>("list_collections"),
   createCollection: (name: string) => invoke<Collection>("create_collection", { name }),
   renameCollection: (id: number, name: string) => invoke<void>("rename_collection", { id, name }),

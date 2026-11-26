@@ -125,3 +125,9 @@ export interface StoreAccounts {
 
 /** Stores that sign in through their own login page. */
 export type AccountStore = keyof StoreAccounts;
+
+/** A game that is running right now; `startedAt` is when this session began (unix seconds). */
+export interface RunningGame {
+  gameId: number;
+  startedAt: number;
+}

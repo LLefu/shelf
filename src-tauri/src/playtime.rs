@@ -367,7 +367,7 @@ pub fn spawn_service(app: AppHandle, roots: Receiver<(i64, i64, u32)>) {
                         }
                         drop(conn);
                         state.running().insert(game_id, t);
-                        let _ = app.emit("game-started", game_id);
+                        let _ = app.emit("game-started", crate::commands::RunningGame { game_id, started_at: t });
                     }
                     Event::Stopped { game_id } => {
                         if let Some(id) = sessions.remove(&game_id) {
