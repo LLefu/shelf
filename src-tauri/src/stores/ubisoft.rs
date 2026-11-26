@@ -13,8 +13,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Url};
 
-const APP_ID: &str = "b8fde481-327d-4031-85ce-7c10a202a700";
-const GENOME_ID: &str = "fbd6791c-a6c6-4206-a75e-77234080b87b";
+/// The Ubisoft Club web app ids Lutris uses (the older ones GOG Galaxy used lost access to the games list).
+const APP_ID: &str = "82b650c0-6cb3-40c0-9f41-25a53b62b206";
+const GENOME_ID: &str = "42d07c95-9914-4450-8b38-267c4e462b21";
 const SESSIONS: &str = "https://public-ubiservices.ubi.com/v3/profiles/sessions";
 const GRAPHQL: &str = "https://public-ubiservices.ubi.com/v1/profiles/me/uplay/graphql";
 pub const ACCOUNT_SETTING: &str = "ubisoft_account";
@@ -158,12 +159,13 @@ async fn session(client: &reqwest::Client) -> Result<Option<Session>> {
 
 // ---------- library ----------
 
-const OWNED_QUERY: &str = "query AllGames { viewer { id ownedGames: games(filterBy: {isOwned: true}) { totalCount nodes { id spaceId name viewer { meta { id ownedPlatformGroups { id name type } } } } } } }";
+const OWNED_QUERY: &str = "query AllGames { viewer { id ownedGames: games(filterBy: {isOwned: true}) { totalCount nodes { id spaceId name coverUrl viewer { meta { id ownedPlatformGroups { id name type } } } } } } }";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct OwnedGame {
     pub space_id: String,
     pub title: String,
+    pub cover_url: Option<String>,
 }
 
 /// Games you own on PC through Ubisoft. `None` when not signed in.
@@ -211,7 +213,8 @@ fn parse_owned(nodes: &[Value]) -> Vec<OwnedGame> {
         if title.trim().is_empty() || out.iter().any(|g| g.space_id == space_id) {
             continue;
         }
-        out.push(OwnedGame { space_id: space_id.to_string(), title: title.trim().to_string() });
+        let cover_url = n.get("coverUrl").and_then(Value::as_str).filter(|u| u.starts_with("http")).map(str::to_string);
+        out.push(OwnedGame { space_id: space_id.to_string(), title: title.trim().to_string(), cover_url });
     }
     out
 }
@@ -294,7 +297,7 @@ pub fn entries(owned: &[OwnedGame], installed: Vec<Installed>) -> Vec<StoreEntry
             playtime_minutes: None,
             last_played: None,
             launch_uri: None,
-            art_url: None,
+            art_url: g.cover_url.clone(),
             variant_of: None,
         })
         .collect();
@@ -355,5 +358,25 @@ mod tests {
         assert_eq!(e[0].launch_uri.as_deref(), Some("uplay://launch/4311/0"));
         assert!(e[0].installed.is_some() && e[1].installed.is_none());
         assert_eq!((e[2].id.as_str(), e[2].title.as_str()), ("install-99", "Trackmania"));
+    }
+}
+
+#[cfg(test)]
+mod live {
+    /// Why the owned-games request fails (prints Ubisoft's reply, never the tickets):
+    /// `cargo test ubisoft_owned_live -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn ubisoft_owned_live() {
+        tauri::async_runtime::block_on(async {
+            let c = reqwest::Client::new();
+            let s = super::session(&c).await.unwrap().expect("not signed in");
+            println!("remember_me: {}, ticket age: {}s", s.remember_me.is_some(), crate::db::now() - s.issued_at);
+            let resp = super::query(&c, &s).await.unwrap();
+            let status = resp.status();
+            let headers: Vec<String> = resp.headers().iter().filter(|(k, _)| !k.as_str().contains("cookie")).map(|(k, v)| format!("{k}: {v:?}")).collect();
+            let body = resp.text().await.unwrap();
+            println!("status {status}\n{}\nbody: {}", headers.join("\n"), &body[..body.len().min(800)]);
+        });
     }
 }
