@@ -1,6 +1,5 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
-import { formatPlaytime } from "../stores";
 import type { Game } from "../types";
 import { Cover } from "./Cover";
 import { StoreIcon } from "./StoreIcon";
@@ -51,27 +50,19 @@ function NowPlayingCard({ game, seconds, onContextMenu }: { game: Game; seconds:
               <i />
               <i />
               <i />
-              <i />
             </span>
-            Now playing
-          </div>
-          <div className="np-title">{game.title}</div>
-          <div className="np-meta">
-            <span className="np-timer" aria-label="Session length">
-              {formatClock(seconds)}
-            </span>
-            {game.playtimeMinutes > 0 && <span className="np-total">{formatPlaytime(game.playtimeMinutes)} total</span>}
+            Playing
             {store && (
               <span className="np-store">
-                <StoreIcon store={store} size={12} />
+                <StoreIcon store={store} size={11} />
               </span>
             )}
           </div>
+          <div className="np-title">{game.title}</div>
+          <div className="np-timer" aria-label="This session">
+            {formatClock(seconds)}
+          </div>
         </div>
-      </div>
-
-      <div className="np-track" aria-hidden>
-        <span />
       </div>
     </div>
   );

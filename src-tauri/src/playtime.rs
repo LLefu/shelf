@@ -36,7 +36,10 @@ pub struct WatchedGame {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    Started { game_id: i64, source_id: i64 },
+    /// `since`: when the game's oldest playing process started (unix seconds; 0 if unknown).
+    /// Only for showing the session length: Shelf may have noticed the game later (e.g. after a
+    /// restart), and recorded sessions start when Shelf noticed it.
+    Started { game_id: i64, source_id: i64, since: u64 },
     Stopped { game_id: i64 },
 }
 
@@ -133,11 +136,13 @@ impl Watcher {
             if t.members.values().any(|m| !m.is_root && now - m.first_seen >= LAUNCHER_CHILD_SECS) {
                 t.launcher = true;
             }
-            let active = t.members.values().any(|m| !m.is_root || !t.launcher);
+            let playing = |m: &&Member| !m.is_root || !t.launcher;
+            let active = t.members.values().any(|m| playing(&m));
             if active != t.active {
                 t.active = active;
                 events.push(if active {
-                    Event::Started { game_id, source_id: t.source_id }
+                    let since = t.members.values().filter(playing).map(|m| m.start).filter(|&s| s > 0).min().unwrap_or(0);
+                    Event::Started { game_id, source_id: t.source_id, since }
                 } else {
                     Event::Stopped { game_id }
                 });
@@ -214,7 +219,7 @@ mod tests {
         let mut w = Watcher::default();
         w.add_root(1, 10, 100);
         let snap = [p(100, Some(1), r"D:\Games\Foo\foo.exe", 5)];
-        assert_eq!(w.update(&snap, &games, 0), vec![Event::Started { game_id: 1, source_id: 10 }]);
+        assert_eq!(w.update(&snap, &games, 0), vec![Event::Started { game_id: 1, source_id: 10, since: 5 }]);
         // Long-running crash handler child doesn't end the session while the game runs.
         let snap2 = [p(100, Some(1), r"D:\Games\Foo\foo.exe", 5), p(101, Some(100), r"D:\Games\Foo\crash.exe", 6)];
         assert!(w.update(&snap2, &games, 10).is_empty());
@@ -247,7 +252,7 @@ mod tests {
         let launcher = p(100, Some(1), r"C:\Apps\Launcher\launch.exe", 5);
         let client = p(200, Some(100), r"C:\Other\Client\game.exe", 8);
         // Started outside Shelf: found through its folder.
-        assert_eq!(w.update(&[launcher.clone()], &games, 0), vec![Event::Started { game_id: 1, source_id: 10 }]);
+        assert_eq!(w.update(&[launcher.clone()], &games, 0), vec![Event::Started { game_id: 1, source_id: 10, since: 5 }]);
         w.update(&[launcher.clone(), client.clone()], &games, 10);
         w.update(&[launcher.clone(), client.clone()], &games, 100); // game ran > 60s: root is a launcher
         // Game closed, launcher sits idle: not playing any more.
@@ -255,7 +260,7 @@ mod tests {
         assert!(w.update(&[launcher.clone()], &games, 300).is_empty());
         // Playing again from the same launcher starts a new session.
         let client2 = p(201, Some(100), r"C:\Other\Client\game.exe", 400);
-        assert_eq!(w.update(&[launcher, client2], &games, 400), vec![Event::Started { game_id: 1, source_id: 10 }]);
+        assert_eq!(w.update(&[launcher, client2], &games, 400), vec![Event::Started { game_id: 1, source_id: 10, since: 400 }]);
     }
 
     #[test]
@@ -287,7 +292,7 @@ mod tests {
         // Nested folders: the deeper one wins.
         let games = [game(1, r"G:\Sims\Game\launcher.exe"), game(2, r"G:\Sims\Game\Bin\ts.exe")];
         let mut w = Watcher::default();
-        assert_eq!(w.update(&[p(100, None, r"G:\Sims\Game\Bin\ts.exe", 1)], &games, 0), vec![Event::Started { game_id: 2, source_id: 20 }]);
+        assert_eq!(w.update(&[p(100, None, r"G:\Sims\Game\Bin\ts.exe", 1)], &games, 0), vec![Event::Started { game_id: 2, source_id: 20, since: 1 }]);
     }
 }
 
@@ -350,8 +355,10 @@ pub fn spawn_service(app: AppHandle, roots: Receiver<(i64, i64, u32)>) {
             let state = app.state::<AppState>();
             for event in watcher.update(&procs, &games, now()) {
                 match event {
-                    Event::Started { game_id, source_id } => {
+                    Event::Started { game_id, source_id, since } => {
                         let t = now();
+                        // Shown session start: when the game really started, if we know (never in the future).
+                        let shown = if since > 0 { (since as i64).min(t) } else { t };
                         let conn = state.conn();
                         // Stores that report playtime themselves (Steam, Epic) only get the "Playing" status.
                         let record = games.iter().any(|g| g.source_id == source_id && g.record);
@@ -366,8 +373,8 @@ pub fn spawn_service(app: AppHandle, roots: Receiver<(i64, i64, u32)>) {
                             sessions.insert(game_id, conn.last_insert_rowid());
                         }
                         drop(conn);
-                        state.running().insert(game_id, t);
-                        let _ = app.emit("game-started", crate::commands::RunningGame { game_id, started_at: t });
+                        state.running().insert(game_id, shown);
+                        let _ = app.emit("game-started", crate::commands::RunningGame { game_id, started_at: shown });
                     }
                     Event::Stopped { game_id } => {
                         if let Some(id) = sessions.remove(&game_id) {
