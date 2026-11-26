@@ -335,6 +335,34 @@ select {
   border-color: transparent;
   color: #fff;
 }
+.np-quit.closing {
+  cursor: default;
+  color: rgb(255 255 255 / 0.6);
+  background: transparent;
+  border-color: transparent;
+}
+.np-quit.closing .spinner,
+.playing-pill .spinner {
+  width: 10px;
+  height: 10px;
+  border-width: 1.5px;
+  border-color: rgb(255 255 255 / 0.25);
+  border-top-color: #fff;
+}
+.np-quit.force {
+  background: rgb(220 60 75 / 0.9);
+  border-color: transparent;
+  color: #fff;
+}
+.np-quit.force:hover {
+  background: rgb(235 70 85);
+}
+.np-card.stuck {
+  border-color: rgb(255 180 80 / 0.35);
+}
+.np-warn {
+  color: #ffbf66;
+}
 
 .np-timer {
   font-size: 17px;
@@ -680,8 +708,17 @@ select {
 .tile:hover .playing-pill {
   color: #fff;
 }
-.playing-pill:hover {
+.playing-pill:hover,
+.playing-pill.force {
   background: rgb(220 60 75 / 0.92);
+  color: #fff;
+}
+.playing-pill.closing {
+  cursor: default;
+  color: rgb(255 255 255 / 0.75);
+}
+.playing-pill.closing:hover {
+  background: rgb(10 11 15 / 0.85);
 }
 .playing-pill .dot {
   width: 7px;

@@ -1,6 +1,6 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
-import type { Game } from "../types";
+import type { Game, QuitState } from "../types";
 import { Cover } from "./Cover";
 import { Icon } from "./Icon";
 import { StoreIcon } from "./StoreIcon";
@@ -10,10 +10,12 @@ interface Props {
   playing: { game: Game; startedAt: number }[];
   onContextMenu: (game: Game, x: number, y: number) => void;
   onQuit: (game: Game) => void;
+  onForceQuit: (game: Game) => void;
+  quitStates: Map<number, QuitState>;
 }
 
 /** Spotify-style "Now playing" cards at the bottom of the sidebar, one per running game. */
-export function NowPlaying({ playing, onContextMenu, onQuit }: Props) {
+export function NowPlaying({ playing, onContextMenu, onQuit, onForceQuit, quitStates }: Props) {
   const now = useNow(playing.length > 0);
   if (playing.length === 0) return null;
   return (
@@ -23,7 +25,9 @@ export function NowPlaying({ playing, onContextMenu, onQuit }: Props) {
           key={game.id}
           game={game}
           seconds={Math.max(0, now - startedAt)}
+          quitState={quitStates.get(game.id)}
           onQuit={() => onQuit(game)}
+          onForceQuit={() => onForceQuit(game)}
           onContextMenu={(e) => {
             e.preventDefault();
             onContextMenu(game, e.clientX, e.clientY);
@@ -37,16 +41,18 @@ export function NowPlaying({ playing, onContextMenu, onQuit }: Props) {
 interface CardProps {
   game: Game;
   seconds: number;
+  quitState?: QuitState;
   onQuit: () => void;
+  onForceQuit: () => void;
   onContextMenu: (e: React.MouseEvent) => void;
 }
 
-function NowPlayingCard({ game, seconds, onQuit, onContextMenu }: CardProps) {
+function NowPlayingCard({ game, seconds, quitState, onQuit, onForceQuit, onContextMenu }: CardProps) {
   // The copy that's being played: an installed real copy (test builds only add hours).
   const store = game.sources.find((s) => s.installed && !s.variant)?.store;
   const art = game.coverPath ? `url("${convertFileSrc(game.coverPath)}")` : undefined;
   return (
-    <div className="np-card" onContextMenu={onContextMenu}>
+    <div className={`np-card${quitState === "stuck" ? " stuck" : ""}`} onContextMenu={onContextMenu}>
       <div className="np-bg" style={art ? { backgroundImage: art } : undefined} aria-hidden />
       <div className="np-shade" aria-hidden />
 
@@ -56,12 +62,18 @@ function NowPlayingCard({ game, seconds, onQuit, onContextMenu }: CardProps) {
         </div>
         <div className="np-info">
           <div className="np-eyebrow">
-            <span className="np-eq" aria-hidden>
-              <i />
-              <i />
-              <i />
-            </span>
-            Playing
+            {quitState === "stuck" ? (
+              <span className="np-warn">Still running</span>
+            ) : (
+              <>
+                <span className="np-eq" aria-hidden>
+                  <i />
+                  <i />
+                  <i />
+                </span>
+                Playing
+              </>
+            )}
             {store && (
               <span className="np-store">
                 <StoreIcon store={store} size={11} />
@@ -73,10 +85,25 @@ function NowPlayingCard({ game, seconds, onQuit, onContextMenu }: CardProps) {
             <span className="np-timer" aria-label="This session">
               {formatClock(seconds)}
             </span>
-            <button className="np-quit" onClick={onQuit} aria-label={`Quit ${game.title}`}>
-              <Icon name="stop" size={12} />
-              Quit
-            </button>
+            {quitState === "closing" && (
+              <span className="np-quit closing" role="status">
+                <span className="spinner" />
+                Closing…
+              </span>
+            )}
+            {quitState === "stuck" && (
+              // The game didn't close by itself (maybe it's asking to save): offer to end it.
+              <button className="np-quit force" onClick={onForceQuit} aria-label={`Force quit ${game.title}, unsaved progress is lost`}>
+                <Icon name="stop" size={12} />
+                Force quit
+              </button>
+            )}
+            {!quitState && (
+              <button className="np-quit" onClick={onQuit} aria-label={`Quit ${game.title}`}>
+                <Icon name="stop" size={12} />
+                Quit
+              </button>
+            )}
           </div>
         </div>
       </div>

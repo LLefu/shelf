@@ -7,13 +7,40 @@
 //!   launcher into the real game even when the game lives somewhere else and the launcher exits.
 //! - The game is *playing* while any family member is alive, except: once a root has had a child
 //!   that ran for a while ([`LAUNCHER_CHILD_SECS`]), that root is treated as a launcher, and the root
-//!   on its own (sitting idle) no longer counts.
+//!   on its own (sitting idle) no longer counts. Launcher executables are remembered, so the next
+//!   time that launcher is open on its own it doesn't count from the start.
+//! - Helper processes that are never the game itself (embedded browser views that draw a
+//!   launcher's window, crash reporters, consoles) never join a family.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// A child that runs at least this long marks its root as a launcher.
 pub const LAUNCHER_CHILD_SECS: i64 = 60;
+/// Setting holding the remembered launcher executables (JSON array).
+const LAUNCHERS_SETTING: &str = "launcher_exes";
+
+/// Executable names (lowercase) of runtime helpers that are never a game: embedded browser
+/// engines that launchers draw their UI with, crash reporters, console hosts.
+const HELPER_EXES: &[&str] = &[
+    "msedgewebview2.exe",
+    "cefsharp.browsersubprocess.exe",
+    "qtwebengineprocess.exe",
+    "crashpad_handler.exe",
+    "werfault.exe",
+    "conhost.exe",
+];
+
+fn is_helper(exe: Option<&Path>) -> bool {
+    let Some(name) = exe.and_then(Path::file_name) else { return false };
+    let name = name.to_string_lossy().to_lowercase();
+    HELPER_EXES.contains(&name.as_str()) || name.contains("crashhandler") || name.contains("crashreport")
+}
+
+/// Lowercased path used to remember launcher executables.
+fn exe_key(exe: &Path) -> String {
+    exe.to_string_lossy().to_lowercase()
+}
 
 #[derive(Debug, Clone)]
 pub struct Proc {
@@ -48,6 +75,7 @@ struct Member {
     start: u64,
     is_root: bool,
     first_seen: i64,
+    exe: Option<PathBuf>,
 }
 
 #[derive(Debug)]
@@ -62,9 +90,22 @@ struct Tracker {
 pub struct Watcher {
     trackers: HashMap<i64, Tracker>,
     pending_roots: Vec<(i64, i64, u32)>,
+    /// Executables known to be launchers (see [`exe_key`]).
+    launchers: HashSet<String>,
+    launchers_changed: bool,
 }
 
 impl Watcher {
+    /// A watcher that already knows these launcher executables (saved from earlier runs).
+    pub fn with_launchers(launchers: HashSet<String>) -> Self {
+        Watcher { launchers, ..Default::default() }
+    }
+
+    /// The known launcher executables, if they changed since the last call (to save them).
+    pub fn take_changed_launchers(&mut self) -> Option<&HashSet<String>> {
+        std::mem::take(&mut self.launchers_changed).then_some(&self.launchers)
+    }
+
     /// Registers a process Shelf just launched for a game.
     pub fn add_root(&mut self, game_id: i64, source_id: i64, pid: u32) {
         self.pending_roots.push((game_id, source_id, pid));
@@ -89,29 +130,27 @@ impl Watcher {
         for (game_id, source_id, pid) in std::mem::take(&mut self.pending_roots) {
             if let Some(p) = by_pid.get(&pid) {
                 if owned.insert(pid) {
-                    self.tracker(game_id, source_id).members.insert(pid, Member { start: p.start, is_root: true, first_seen: now });
+                    self.add_root_member(game_id, source_id, p, now);
                 }
             }
         }
         // …and processes running from a game's folder (the most specific folder wins).
         let folders = folder_index(games);
         for p in procs {
-            if owned.contains(&p.pid) {
+            if owned.contains(&p.pid) || is_helper(p.exe.as_deref()) {
                 continue;
             }
             if let Some(game) = p.exe.as_deref().and_then(|exe| match_folder(&folders, exe)) {
                 owned.insert(p.pid);
-                self.tracker(game.game_id, game.source_id)
-                    .members
-                    .insert(p.pid, Member { start: p.start, is_root: true, first_seen: now });
+                self.add_root_member(game.game_id, game.source_id, p, now);
             }
         }
 
-        // Children of family members join the family, at any depth.
+        // Children of family members join the family, at any depth (helpers never do).
         loop {
             let mut added = false;
             for p in procs {
-                if owned.contains(&p.pid) {
+                if owned.contains(&p.pid) || is_helper(p.exe.as_deref()) {
                     continue;
                 }
                 let Some(parent) = p.parent else { continue };
@@ -120,7 +159,7 @@ impl Watcher {
                     t.members.get(&parent).is_some_and(|m| m.start <= p.start)
                 });
                 if let Some(t) = family {
-                    t.members.insert(p.pid, Member { start: p.start, is_root: false, first_seen: now });
+                    t.members.insert(p.pid, Member { start: p.start, is_root: false, first_seen: now, exe: p.exe.clone() });
                     owned.insert(p.pid);
                     added = true;
                 }
@@ -132,9 +171,16 @@ impl Watcher {
 
         // Decide who's playing.
         let mut events = Vec::new();
+        let (launchers, launchers_changed) = (&mut self.launchers, &mut self.launchers_changed);
         self.trackers.retain(|&game_id, t| {
-            if t.members.values().any(|m| !m.is_root && now - m.first_seen >= LAUNCHER_CHILD_SECS) {
+            if !t.launcher && t.members.values().any(|m| !m.is_root && now - m.first_seen >= LAUNCHER_CHILD_SECS) {
                 t.launcher = true;
+                // Remember it, so this launcher open on its own never counts as playing again.
+                for m in t.members.values().filter(|m| m.is_root) {
+                    if let Some(exe) = &m.exe {
+                        *launchers_changed |= launchers.insert(exe_key(exe));
+                    }
+                }
             }
             let playing = |m: &&Member| !m.is_root || !t.launcher;
             let active = t.members.values().any(|m| playing(&m));
@@ -150,6 +196,13 @@ impl Watcher {
             !t.members.is_empty()
         });
         events
+    }
+
+    fn add_root_member(&mut self, game_id: i64, source_id: i64, p: &Proc, now: i64) {
+        let known_launcher = p.exe.as_deref().is_some_and(|e| self.launchers.contains(&exe_key(e)));
+        let t = self.tracker(game_id, source_id);
+        t.members.insert(p.pid, Member { start: p.start, is_root: true, first_seen: now, exe: p.exe.clone() });
+        t.launcher |= known_launcher;
     }
 
     /// The processes of each game that's playing: (pid, start time).
@@ -273,6 +326,37 @@ mod tests {
     }
 
     #[test]
+    fn launcher_with_webview_is_remembered() {
+        let games = [game(1, r"C:\Program Files\Studio\Launcher\launcher.exe")];
+        let mut w = Watcher::default();
+        let launcher = p(100, Some(1), r"C:\Program Files\Studio\Launcher\launcher.exe", 5);
+        // The launcher draws its window with an embedded browser: that's never the game.
+        let webview = p(101, Some(100), r"C:\Program Files (x86)\Microsoft\EdgeWebView\Application\1\msedgewebview2.exe", 5);
+        let client = p(200, Some(100), r"C:\Users\me\AppData\Roaming\Studio\Client\game.exe", 8);
+        w.add_root(1, 10, 100);
+        assert_eq!(w.update(&[launcher.clone(), webview.clone()], &games, 0).len(), 1, "first time: launcher not known yet");
+        w.update(&[launcher.clone(), webview.clone(), client.clone()], &games, 10);
+        w.update(&[launcher.clone(), webview.clone(), client.clone()], &games, 100); // the game ran > 60s
+        // Game closed, launcher (with its webview) still open: not playing.
+        assert_eq!(w.update(&[launcher.clone(), webview.clone()], &games, 200), vec![Event::Stopped { game_id: 1 }]);
+        let saved = w.take_changed_launchers().cloned().expect("launcher remembered");
+        assert!(w.take_changed_launchers().is_none());
+
+        // Next run (even after a restart): the launcher open on its own never counts.
+        let mut w = Watcher::with_launchers(saved);
+        let launcher2 = p(300, Some(1), r"C:\Program Files\Studio\Launcher\launcher.exe", 500);
+        let webview2 = p(301, Some(300), r"C:\Program Files (x86)\Microsoft\EdgeWebView\Application\1\msedgewebview2.exe", 500);
+        w.add_root(1, 10, 300);
+        assert!(w.update(&[launcher2.clone(), webview2.clone()], &games, 500).is_empty());
+        let client2 = p(400, Some(300), r"C:\Users\me\AppData\Roaming\Studio\Client\game.exe", 520);
+        assert_eq!(
+            w.update(&[launcher2.clone(), webview2.clone(), client2], &games, 520),
+            vec![Event::Started { game_id: 1, source_id: 10, since: 520 }]
+        );
+        assert_eq!(w.update(&[launcher2, webview2], &games, 600), vec![Event::Stopped { game_id: 1 }]);
+    }
+
+    #[test]
     fn reused_pids_and_unrelated_processes() {
         let games = [game(1, r"D:\Games\Foo\foo.exe")];
         let mut w = Watcher::default();
@@ -328,7 +412,12 @@ pub fn spawn_service(app: AppHandle, roots: Receiver<(i64, i64, u32)>) {
             eprintln!("playtime: process listing unavailable");
             return;
         };
-        let mut watcher = Watcher::default();
+        let known_launchers: HashSet<String> = crate::library::get_setting(&app.state::<AppState>().conn(), LAUNCHERS_SETTING)
+            .ok()
+            .flatten()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        let mut watcher = Watcher::with_launchers(known_launchers);
         let mut sessions: HashMap<i64, i64> = HashMap::new(); // game id -> session row id
         let mut last_save = Instant::now();
         loop {
@@ -397,6 +486,11 @@ pub fn spawn_service(app: AppHandle, roots: Receiver<(i64, i64, u32)>) {
 
             // For "Quit game": which processes make up each running game right now.
             *state.game_processes() = watcher.playing_processes();
+            if let Some(launchers) = watcher.take_changed_launchers() {
+                if let Ok(json) = serde_json::to_string(launchers) {
+                    let _ = crate::library::set_setting(&state.conn(), LAUNCHERS_SETTING, &json);
+                }
+            }
 
             if last_save.elapsed() >= SAVE_EVERY && !sessions.is_empty() {
                 let conn = state.conn();

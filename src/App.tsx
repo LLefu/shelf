@@ -13,7 +13,7 @@ import { SettingsPage } from "./components/SettingsPage";
 import { Sidebar } from "./components/Sidebar";
 import { ADDABLE_RE, targetFromFile, type LaunchTarget } from "./launchTarget";
 import { STORES, canInstall, installStore } from "./stores";
-import type { Collection, Game, RunningGame, SortKey, SteamSettings, View } from "./types";
+import type { Collection, Game, QuitState, RunningGame, SortKey, SteamSettings, View } from "./types";
 import "./App.css";
 
 const SORTS: { key: SortKey; label: string }[] = [
@@ -113,6 +113,12 @@ export default function App() {
       listen<number>("game-stopped", (e) => {
         setRunning((r) => {
           const next = new Map(r);
+          next.delete(e.payload);
+          return next;
+        });
+        setQuitRequests((q) => {
+          if (!q.has(e.payload)) return q;
+          const next = new Map(q);
           next.delete(e.payload);
           return next;
         });
@@ -216,34 +222,40 @@ export default function App() {
 
   /**
    * Asks a running game to close (like clicking its window's X, so it can save). Games may ignore
-   * that or show their own "save first?" prompt; if it's still running after a while, offer to
-   * force it.
+   * that or show their own "save first?" prompt; if this same session is still running after a
+   * while, its Quit buttons turn into Force quit. Tied to the session (its start time), so
+   * starting the game again never inherits it.
    */
-  const quitTimers = useRef(new Map<number, number>());
+  const [quitRequests, setQuitRequests] = useState<Map<number, { startedAt: number; stuck: boolean }>>(new Map());
   const quitGame = useCallback(
     async (game: Game) => {
+      const startedAt = runningRef.current.get(game.id);
+      if (startedAt === undefined) return;
       try {
         await api.quitGame(game.id, false);
       } catch (e) {
         showError(e);
         return;
       }
-      window.clearTimeout(quitTimers.current.get(game.id));
-      quitTimers.current.set(
-        game.id,
-        window.setTimeout(async () => {
-          quitTimers.current.delete(game.id);
-          if (!runningRef.current.has(game.id)) return;
-          const force = await ask(
-            `${game.title} is still running. It may be waiting for you to confirm or save in its own window.\n\nForce quit it? Unsaved progress will be lost.`,
-            { title: "Quit game", kind: "warning", okLabel: "Force quit", cancelLabel: "Keep running" },
-          );
-          if (force && runningRef.current.has(game.id)) api.quitGame(game.id, true).catch(showError);
-        }, QUIT_GRACE_MS),
-      );
+      setQuitRequests((q) => new Map(q).set(game.id, { startedAt, stuck: false }));
+      window.setTimeout(() => {
+        setQuitRequests((q) => {
+          const req = q.get(game.id);
+          return req?.startedAt === startedAt ? new Map(q).set(game.id, { startedAt, stuck: true }) : q;
+        });
+      }, QUIT_GRACE_MS);
     },
     [showError],
   );
+  const forceQuitGame = useCallback((game: Game) => api.quitGame(game.id, true).catch(showError), [showError]);
+  // Only requests for the session that's running now count.
+  const quitStates = useMemo(() => {
+    const states = new Map<number, QuitState>();
+    for (const [id, req] of quitRequests) {
+      if (running.get(id) === req.startedAt) states.set(id, req.stuck ? "stuck" : "closing");
+    }
+    return states;
+  }, [quitRequests, running]);
 
   const patch = useCallback(
     async (game: Game, p: Parameters<typeof api.updateGame>[1]) => {
@@ -292,7 +304,9 @@ export default function App() {
         !game.installed && canInstall(game)
           ? [{ type: "item", label: `Install via ${STORES[installStore(game)!].name}`, onClick: () => launch(game) }]
           : running.has(game.id)
-            ? [{ type: "item", label: "Quit game", onClick: () => quitGame(game) }]
+            ? quitStates.get(game.id) === "stuck"
+              ? [{ type: "item", label: "Force quit", danger: true, onClick: () => forceQuitGame(game) }]
+              : [{ type: "item", label: "Quit game", onClick: () => quitGame(game) }]
             : [{ type: "item", label: "Play", onClick: () => launch(game), disabled: !game.installed }];
       // Merged games: let the user pick which store copy to launch.
       if (installedSources.length > 1) {
@@ -320,7 +334,7 @@ export default function App() {
       setMenu({ x, y, items });
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [collections, running, launch, quitGame, patch, toggleFavorite, showError],
+    [collections, running, quitStates, launch, quitGame, forceQuitGame, patch, toggleFavorite, showError],
   );
 
   const openCollectionMenu = (c: Collection, x: number, y: number) =>
@@ -377,6 +391,8 @@ export default function App() {
         running={running}
         onGameMenu={openGameMenu}
         onQuit={quitGame}
+        onForceQuit={forceQuitGame}
+        quitStates={quitStates}
       />
 
       {view.kind === "settings" ? (
@@ -465,6 +481,8 @@ export default function App() {
                   onLaunch={launch}
                   onContextMenu={openGameMenu}
                   onQuit={quitGame}
+                  onForceQuit={forceQuitGame}
+                  quitState={quitStates.get(g.id)}
                 />
               ))}
             </div>

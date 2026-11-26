@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { STORES, STORE_ORDER } from "../stores";
-import type { Collection, Game, StoreId, View } from "../types";
+import type { Collection, Game, QuitState, StoreId, View } from "../types";
 import { Icon } from "./Icon";
 import { NowPlaying } from "./NowPlaying";
 import { StoreIcon } from "./StoreIcon";
@@ -17,9 +17,12 @@ interface Props {
   running: Map<number, number>;
   onGameMenu: (game: Game, x: number, y: number) => void;
   onQuit: (game: Game) => void;
+  onForceQuit: (game: Game) => void;
+  quitStates: Map<number, QuitState>;
 }
 
-export function Sidebar({ games, collections, view, onView, onCreateCollection, onCollectionMenu, syncing, running, onGameMenu, onQuit }: Props) {
+export function Sidebar(props: Props) {
+  const { games, collections, view, onView, onCreateCollection, onCollectionMenu, syncing, running, onGameMenu, onQuit } = props;
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
 
@@ -121,6 +124,8 @@ export function Sidebar({ games, collections, view, onView, onCreateCollection, 
           })}
         onContextMenu={onGameMenu}
         onQuit={onQuit}
+        onForceQuit={props.onForceQuit}
+        quitStates={props.quitStates}
       />
 
       <div className="sidebar-footer">

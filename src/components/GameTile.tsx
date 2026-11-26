@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { STORES, canInstall, formatPlaytime, installStore } from "../stores";
-import type { Game } from "../types";
+import type { Game, QuitState } from "../types";
 import { AchievementRing } from "./AchievementRing";
 import { Cover } from "./Cover";
 import { Icon } from "./Icon";
@@ -12,9 +12,11 @@ interface Props {
   onLaunch: (game: Game) => void;
   onContextMenu: (game: Game, x: number, y: number) => void;
   onQuit: (game: Game) => void;
+  onForceQuit: (game: Game) => void;
+  quitState?: QuitState;
 }
 
-export const GameTile = memo(function GameTile({ game, running, onLaunch, onContextMenu, onQuit }: Props) {
+export const GameTile = memo(function GameTile({ game, running, onLaunch, onContextMenu, onQuit, onForceQuit, quitState }: Props) {
   // Hidden test builds (experimental, playtest…) only add playtime; they get no store badge.
   const stores = [...new Set(game.sources.filter((s) => !s.variant).map((s) => s.store))];
   const installable = !game.installed && canInstall(game);
@@ -63,7 +65,25 @@ export const GameTile = memo(function GameTile({ game, running, onLaunch, onCont
 
         {game.achievements && <AchievementRing achievements={game.achievements} />}
 
-        {running && (
+        {running && quitState === "closing" && (
+          <div className="playing-pill closing">
+            <span className="spinner" /> Closing…
+          </div>
+        )}
+        {running && quitState === "stuck" && (
+          <button
+            className="playing-pill force"
+            aria-label={`Force quit ${game.title}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onForceQuit(game);
+            }}
+            onKeyDown={(e) => e.stopPropagation()}
+          >
+            <Icon name="stop" size={12} /> Force quit
+          </button>
+        )}
+        {running && !quitState && (
           // Shows "Playing"; hovering the card turns it into a Quit button.
           <button
             className="playing-pill"

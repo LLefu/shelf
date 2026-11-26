@@ -131,3 +131,6 @@ export interface RunningGame {
   gameId: number;
   startedAt: number;
 }
+
+/** A quit in progress: asked to close ("closing"), or still running after a while ("stuck"). */
+export type QuitState = "closing" | "stuck";
