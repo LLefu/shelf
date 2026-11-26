@@ -16,9 +16,10 @@ interface Props {
   /** Running games -> session start (unix seconds). */
   running: Map<number, number>;
   onGameMenu: (game: Game, x: number, y: number) => void;
+  onQuit: (game: Game) => void;
 }
 
-export function Sidebar({ games, collections, view, onView, onCreateCollection, onCollectionMenu, syncing, running, onGameMenu }: Props) {
+export function Sidebar({ games, collections, view, onView, onCreateCollection, onCollectionMenu, syncing, running, onGameMenu, onQuit }: Props) {
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
 
@@ -119,6 +120,7 @@ export function Sidebar({ games, collections, view, onView, onCreateCollection, 
             return game ? [{ game, startedAt }] : [];
           })}
         onContextMenu={onGameMenu}
+        onQuit={onQuit}
       />
 
       <div className="sidebar-footer">

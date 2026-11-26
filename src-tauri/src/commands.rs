@@ -344,3 +344,9 @@ pub fn store_sign_out(state: State<AppState>, store: String) -> Result<StoreAcco
     }
     get_store_accounts(state)
 }
+
+/// Closes a running game (`force`: end its processes outright).
+#[tauri::command]
+pub fn quit_game(app: AppHandle, game_id: i64, force: bool) -> Result<()> {
+    launcher::quit(&app, game_id, force)
+}

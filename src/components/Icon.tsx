@@ -9,6 +9,7 @@ const PATHS: Record<string, string> = {
   plus: "M12 5v14M5 12h14",
   search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm9 16-4-4",
   close: "M6 6l12 12M18 6 6 18",
+  stop: "M8.5 6.5h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z",
   store: "M4 9h16l-1-4H5Zm1 0v10h14V9M9 19v-5h6v5",
   layers: "M12 3 2.5 8 12 13l9.5-5L12 3ZM2.5 12.5 12 17.5l9.5-5M2.5 16.5 12 21.5l9.5-5",
   family:
@@ -17,7 +18,7 @@ const PATHS: Record<string, string> = {
     "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7.4-3a7.4 7.4 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7.5 7.5 0 0 0-2-1.2L14.5 3h-4l-.4 2.6a7.5 7.5 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6a7.4 7.4 0 0 0 0 2.4l-2 1.6 2 3.4 2.4-1a7.5 7.5 0 0 0 2 1.2l.4 2.6h4l.4-2.6a7.5 7.5 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2Z",
 };
 
-const FILLED = new Set(["play", "star-filled", "grid", "family"]);
+const FILLED = new Set(["play", "star-filled", "grid", "family", "stop"]);
 
 export function Icon({ name, size = 16 }: { name: string; size?: number }) {
   const filled = FILLED.has(name);

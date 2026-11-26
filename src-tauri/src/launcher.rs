@@ -195,3 +195,47 @@ mod tests {
         assert!(split_args("   ").is_empty());
     }
 }
+
+/// Closes a running game. Normally it's asked to close like clicking its window's X (so it can
+/// save); with `force` its processes are ended outright. Only processes the playtime watcher
+/// attributes to the game are touched, and only if they're still the same processes
+/// (same pid and start time).
+pub fn quit(app: &AppHandle, game_id: i64, force: bool) -> Result<()> {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+    let procs = app.state::<AppState>().game_processes().get(&game_id).cloned().unwrap_or_default();
+    if procs.is_empty() {
+        return Err("This game isn't running".into());
+    }
+    let pids: Vec<Pid> = procs.iter().map(|&(pid, _)| Pid::from_u32(pid)).collect();
+    let mut sys = System::new().map_err(|e| format!("Couldn't list processes: {e:?}"))?;
+    sys.refresh_processes_specifics(ProcessesToUpdate::Some(&pids), true, ProcessRefreshKind::nothing());
+    let alive: Vec<&sysinfo::Process> = procs
+        .iter()
+        .filter_map(|&(pid, start)| sys.process(Pid::from_u32(pid)).filter(|p| p.start_time() == start))
+        .collect();
+    if alive.is_empty() {
+        return Err("This game isn't running".into());
+    }
+    for p in alive {
+        if force {
+            p.kill();
+        } else {
+            close_gracefully(p.pid().as_u32());
+        }
+    }
+    Ok(())
+}
+
+/// Asks a process to close its windows, the way `taskkill` without /F does.
+fn close_gracefully(pid: u32) {
+    let mut cmd = Command::new("taskkill");
+    cmd.args(["/PID", &pid.to_string()]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    // Processes without windows refuse; that's fine, the windowed one is what matters.
+    let _ = cmd.output();
+}

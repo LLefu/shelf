@@ -152,6 +152,15 @@ impl Watcher {
         events
     }
 
+    /// The processes of each game that's playing: (pid, start time).
+    pub fn playing_processes(&self) -> HashMap<i64, Vec<(u32, u64)>> {
+        self.trackers
+            .iter()
+            .filter(|(_, t)| t.active)
+            .map(|(&game_id, t)| (game_id, t.members.iter().map(|(&pid, m)| (pid, m.start)).collect()))
+            .collect()
+    }
+
     fn tracker(&mut self, game_id: i64, source_id: i64) -> &mut Tracker {
         self.trackers
             .entry(game_id)
@@ -385,6 +394,9 @@ pub fn spawn_service(app: AppHandle, roots: Receiver<(i64, i64, u32)>) {
                     }
                 }
             }
+
+            // For "Quit game": which processes make up each running game right now.
+            *state.game_processes() = watcher.playing_processes();
 
             if last_save.elapsed() >= SAVE_EVERY && !sessions.is_empty() {
                 let conn = state.conn();

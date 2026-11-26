@@ -22,6 +22,8 @@ const SORTS: { key: SortKey; label: string }[] = [
 ];
 
 const LAUNCH_COOLDOWN_MS = 4000;
+/** How long a game gets to close by itself before Shelf offers to force it. */
+const QUIT_GRACE_MS = 8000;
 
 type DialogState = { game: Game | null; initial?: LaunchTarget; missing?: boolean } | null;
 type MenuState = { x: number; y: number; items: MenuItem[] } | null;
@@ -212,6 +214,37 @@ export default function App() {
     [showError],
   );
 
+  /**
+   * Asks a running game to close (like clicking its window's X, so it can save). Games may ignore
+   * that or show their own "save first?" prompt; if it's still running after a while, offer to
+   * force it.
+   */
+  const quitTimers = useRef(new Map<number, number>());
+  const quitGame = useCallback(
+    async (game: Game) => {
+      try {
+        await api.quitGame(game.id, false);
+      } catch (e) {
+        showError(e);
+        return;
+      }
+      window.clearTimeout(quitTimers.current.get(game.id));
+      quitTimers.current.set(
+        game.id,
+        window.setTimeout(async () => {
+          quitTimers.current.delete(game.id);
+          if (!runningRef.current.has(game.id)) return;
+          const force = await ask(
+            `${game.title} is still running. It may be waiting for you to confirm or save in its own window.\n\nForce quit it? Unsaved progress will be lost.`,
+            { title: "Quit game", kind: "warning", okLabel: "Force quit", cancelLabel: "Keep running" },
+          );
+          if (force && runningRef.current.has(game.id)) api.quitGame(game.id, true).catch(showError);
+        }, QUIT_GRACE_MS),
+      );
+    },
+    [showError],
+  );
+
   const patch = useCallback(
     async (game: Game, p: Parameters<typeof api.updateGame>[1]) => {
       // Optimistic update so stars/hiding feel instant.
@@ -258,7 +291,9 @@ export default function App() {
       const items: MenuItem[] =
         !game.installed && canInstall(game)
           ? [{ type: "item", label: `Install via ${STORES[installStore(game)!].name}`, onClick: () => launch(game) }]
-          : [{ type: "item", label: "Play", onClick: () => launch(game), disabled: !game.installed || running.has(game.id) }];
+          : running.has(game.id)
+            ? [{ type: "item", label: "Quit game", onClick: () => quitGame(game) }]
+            : [{ type: "item", label: "Play", onClick: () => launch(game), disabled: !game.installed }];
       // Merged games: let the user pick which store copy to launch.
       if (installedSources.length > 1) {
         for (const s of installedSources) {
@@ -285,7 +320,7 @@ export default function App() {
       setMenu({ x, y, items });
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [collections, running, launch, patch, toggleFavorite, showError],
+    [collections, running, launch, quitGame, patch, toggleFavorite, showError],
   );
 
   const openCollectionMenu = (c: Collection, x: number, y: number) =>
@@ -341,6 +376,7 @@ export default function App() {
         syncing={syncing}
         running={running}
         onGameMenu={openGameMenu}
+        onQuit={quitGame}
       />
 
       {view.kind === "settings" ? (
@@ -428,6 +464,7 @@ export default function App() {
                   running={running.has(g.id)}
                   onLaunch={launch}
                   onContextMenu={openGameMenu}
+                  onQuit={quitGame}
                 />
               ))}
             </div>

@@ -11,9 +11,10 @@ interface Props {
   running: boolean;
   onLaunch: (game: Game) => void;
   onContextMenu: (game: Game, x: number, y: number) => void;
+  onQuit: (game: Game) => void;
 }
 
-export const GameTile = memo(function GameTile({ game, running, onLaunch, onContextMenu }: Props) {
+export const GameTile = memo(function GameTile({ game, running, onLaunch, onContextMenu, onQuit }: Props) {
   // Hidden test builds (experimental, playtest…) only add playtime; they get no store badge.
   const stores = [...new Set(game.sources.filter((s) => !s.variant).map((s) => s.store))];
   const installable = !game.installed && canInstall(game);
@@ -63,9 +64,23 @@ export const GameTile = memo(function GameTile({ game, running, onLaunch, onCont
         {game.achievements && <AchievementRing achievements={game.achievements} />}
 
         {running && (
-          <div className="playing-pill">
-            <span className="dot" /> Playing
-          </div>
+          // Shows "Playing"; hovering the card turns it into a Quit button.
+          <button
+            className="playing-pill"
+            aria-label={`Quit ${game.title}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onQuit(game);
+            }}
+            onKeyDown={(e) => e.stopPropagation()}
+          >
+            <span className="pill-playing">
+              <span className="dot" /> Playing
+            </span>
+            <span className="pill-quit">
+              <Icon name="stop" size={12} /> Quit
+            </span>
+          </button>
         )}
       </div>
       <div className="tile-title">{game.title}</div>

@@ -26,6 +26,8 @@ pub struct AppState {
     covers_dir: PathBuf,
     /// Games currently running that Shelf is tracking: game id -> start time.
     running: Mutex<HashMap<i64, i64>>,
+    /// Processes of each running game (pid, start time), published by the playtime watcher.
+    game_processes: Mutex<HashMap<i64, Vec<(u32, u64)>>>,
     /// Shared HTTP client for store APIs and art downloads.
     http: reqwest::Client,
     /// Held while a library sync runs, so syncs never overlap.
@@ -47,6 +49,10 @@ impl AppState {
 
     pub fn running(&self) -> MutexGuard<'_, HashMap<i64, i64>> {
         self.running.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn game_processes(&self) -> MutexGuard<'_, HashMap<i64, Vec<(u32, u64)>>> {
+        self.game_processes.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Tells the playtime watcher about a process Shelf just started for a game.
@@ -74,6 +80,7 @@ pub fn run() {
                 db: Mutex::new(conn),
                 covers_dir,
                 running: Mutex::new(HashMap::new()),
+                game_processes: Mutex::new(HashMap::new()),
                 http: reqwest::Client::builder()
                     .user_agent(concat!("Shelf/", env!("CARGO_PKG_VERSION")))
                     .connect_timeout(Duration::from_secs(10))
@@ -120,6 +127,7 @@ pub fn run() {
             commands::store_sign_out,
             commands::get_steam_settings,
             commands::running_games,
+            commands::quit_game,
             commands::list_collections,
             commands::create_collection,
             commands::rename_collection,

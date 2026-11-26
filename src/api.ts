@@ -51,6 +51,7 @@ export const api = {
   launchGame:(gameId: number, sourceId?: number) =>
     invoke<void>("launch_game", { gameId, sourceId: sourceId ?? null }),
   runningGames: () => invoke<RunningGame[]>("running_games"),
+  quitGame: (gameId: number, force: boolean) => invoke<void>("quit_game", { gameId, force }),
   listCollections: () => invoke<Collection[]>("list_collections"),
   createCollection: (name: string) => invoke<Collection>("create_collection", { name }),
   renameCollection: (id: number, name: string) => invoke<void>("rename_collection", { id, name }),
