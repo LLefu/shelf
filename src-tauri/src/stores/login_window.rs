@@ -73,7 +73,10 @@ pub async fn sign_in_with(
                 return !block;
             }
             true
-        });
+        })
+        // "Sign in with Google/Apple/Steam…" buttons open the provider in a popup that reports back
+        // to the login page; let those open as ordinary popups of this window.
+        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Allow);
     if let Some(script) = &extras.init_script {
         builder = builder.initialization_script(script);
     }
