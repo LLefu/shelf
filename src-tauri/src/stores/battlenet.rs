@@ -17,6 +17,14 @@ const RENEW: &str = "https://account.battle.net/oauth2/authorization/account-set
 const GAMES: &str = "https://account.battle.net/api/games-and-subs";
 const CLASSIC: &str = "https://account.battle.net/api/classic-games";
 const OAUTH: &str = "https://oauth.battle.net/oauth/authorize";
+/// Regional login servers; renewal is redirected to the one for your region.
+const LOGIN_SERVERS: &[&str] = &[
+    "https://eu.account.battle.net/login/",
+    "https://us.account.battle.net/login/",
+    "https://kr.account.battle.net/login/",
+    "https://tw.account.battle.net/login/",
+    "https://account.battle.net/login/",
+];
 pub const ACCOUNT_SETTING: &str = "battlenet_account";
 const EXPIRED: &str = "Battle.net sign-in expired. Sign in to Battle.net again in Settings.";
 
@@ -34,7 +42,12 @@ pub async fn sign_in(app: &AppHandle) -> Result<()> {
             u.host_str() == Some("account.battle.net") && !p.starts_with("/oauth2") && !p.contains("login") && !p.starts_with("/api")
         },
         OnRedirect::Load,
-        Extras { cookie_urls: vec![GAMES.into(), OAUTH.into()], ..Default::default() },
+        Extras {
+            // The long-lived "stay signed in" cookie lives on the regional login server that
+            // renewal is sent to, so keep those too.
+            cookie_urls: [GAMES, OAUTH].iter().copied().chain(LOGIN_SERVERS.iter().copied()).map(String::from).collect(),
+            ..Default::default()
+        },
     )
     .await?;
     let mut cookies = Cookies::from_pairs(redirect.cookies);
@@ -331,5 +344,54 @@ mod tests {
         assert_eq!(e[0].launch_uri.as_deref(), Some("battlenet://Pro"));
         assert_eq!(code_from_uri("battlenet://Pro"), Some("Pro"));
         assert_eq!(e.len(), 3);
+    }
+}
+
+#[cfg(test)]
+mod live {
+    /// Why renewing fails: follows the renewal redirects by hand, printing status and host/path only
+    /// (never cookies or query strings): `cargo test battlenet_renew_live -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn battlenet_renew_live() {
+        use super::*;
+        tauri::async_runtime::block_on(async {
+            let cookies = Cookies::load(secrets::BATTLENET_SESSION).unwrap().expect("not signed in");
+            for (url, header) in &cookies.0 {
+                let names: Vec<&str> = header.split("; ").filter_map(|c| c.split('=').next()).collect();
+                println!("stored for {url}: {names:?}");
+            }
+            let jar = std::sync::Arc::new(reqwest::cookie::Jar::default());
+            for (url, header) in &cookies.0 {
+                let root = url.parse::<Url>().unwrap().join("/").unwrap();
+                for c in header.split("; ").filter(|c| c.contains('=')) {
+                    jar.add_cookie_str(&format!("{c}; Path=/"), &root);
+                }
+            }
+            let client = reqwest::Client::builder()
+                .cookie_provider(jar)
+                .user_agent(crate::stores::web_session::BROWSER_UA)
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .unwrap();
+            for start in [GAMES, RENEW] {
+                let mut url: Url = start.parse().unwrap();
+                println!("--- {start}");
+                for _ in 0..10 {
+                    let resp = client.get(url.clone()).header(reqwest::header::ACCEPT, "application/json, text/html").send().await.unwrap();
+                    let status = resp.status();
+                    let loc = resp.headers().get("location").and_then(|l| l.to_str().ok()).map(|l| url.join(l).unwrap());
+                    println!("{status} {}{}", url.host_str().unwrap_or(""), url.path());
+                    match loc {
+                        Some(next) if status.is_redirection() => url = next,
+                        _ => {
+                            let body = resp.text().await.unwrap_or_default();
+                            println!("  body: {}", &body.chars().take(160).collect::<String>().replace('\n', " "));
+                            break;
+                        }
+                    }
+                }
+            }
+        });
     }
 }

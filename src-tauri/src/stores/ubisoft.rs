@@ -22,8 +22,10 @@ pub const ACCOUNT_SETTING: &str = "ubisoft_account";
 const EXPIRED: &str = "Ubisoft sign-in expired. Sign in to Ubisoft Connect again in Settings.";
 /// Where the hand-off script sends the session; never actually loaded.
 const HANDOFF_PATH: &str = "/shelf-signed-in";
-/// Ubisoft tickets last a few hours; renew well before that.
+/// Ubisoft tickets last about three hours; renew well before that.
 const TICKET_TTL: i64 = 2 * 3600;
+/// After this, a ticket can't be extended any more (only the "remember me" ticket helps).
+const TICKET_LIFETIME: i64 = 3 * 3600 - 300;
 
 /// When the login finishes, Ubisoft's page heads for its `nextUrl` (/ready, which no longer
 /// exists). Shelf stops that navigation and runs this on the login page, whose local storage now
@@ -73,8 +75,9 @@ pub async fn sign_in(app: &AppHandle, client: &reqwest::Client) -> Result<Option
     .await?;
     let data = redirect.url.query_pairs().find(|(k, _)| k == "d").map(|(_, v)| v.into_owned()).unwrap_or_default();
     let (mut session, name) = parse_handoff(&data).ok_or("Ubisoft didn't finish the sign-in. Try again.")?;
-    // Renew right away: checks the session works and gets a long-lived "remember me" ticket.
-    if refresh(client, &mut session).await.is_err() && session.remember_me.is_none() {
+    // Check the session works by extending its ticket, keeping the one-time "remember me" ticket
+    // for when it's needed.
+    if refresh(client, &mut session, false).await.is_err() {
         return Err("Ubisoft didn't finish the sign-in. Try again.".into());
     }
     save(&session)?;
@@ -108,12 +111,16 @@ pub fn sign_out() -> Result<()> {
 }
 
 /// A new ticket: from the "remember me" ticket when there is one, else by extending the current one.
-async fn refresh(client: &reqwest::Client, s: &mut Session) -> Result<()> {
+async fn refresh(client: &reqwest::Client, s: &mut Session, use_remember_me: bool) -> Result<()> {
+    // Extending a still-valid ticket comes first. The "remember me" ticket is only for when the
+    // ticket has expired (Shelf wasn't running): Ubisoft lets each one be used once.
     let mut attempts: Vec<(reqwest::Method, String)> = Vec::new();
-    if let Some(rm) = &s.remember_me {
+    if crate::db::now() - s.issued_at < TICKET_LIFETIME {
+        attempts.push((reqwest::Method::PUT, format!("Ubi_v1 t={}", s.ticket)));
+    }
+    if let (true, Some(rm)) = (use_remember_me, &s.remember_me) {
         attempts.push((reqwest::Method::POST, format!("rm_v1 t={rm}")));
     }
-    attempts.push((reqwest::Method::PUT, format!("Ubi_v1 t={}", s.ticket)));
     for (method, auth) in attempts {
         let mut req = client
             .request(method.clone(), SESSIONS)
@@ -151,7 +158,7 @@ async fn session(client: &reqwest::Client) -> Result<Option<Session>> {
     let Some(raw) = secrets::get(secrets::UBISOFT_SESSION)? else { return Ok(None) };
     let mut s: Session = serde_json::from_str(&raw).map_err(|_| Error(EXPIRED.into()))?;
     if crate::db::now() - s.issued_at > TICKET_TTL {
-        refresh(client, &mut s).await?;
+        refresh(client, &mut s, true).await?;
         save(&s)?;
     }
     Ok(Some(s))
@@ -174,7 +181,7 @@ pub async fn owned_games(client: &reqwest::Client) -> Result<Option<Vec<OwnedGam
     let mut resp = query(client, &s).await?;
     if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
         // Ticket ended early: renew once and retry.
-        refresh(client, &mut s).await?;
+        refresh(client, &mut s, true).await?;
         save(&s)?;
         resp = query(client, &s).await?;
     }
@@ -377,6 +384,75 @@ mod live {
             let headers: Vec<String> = resp.headers().iter().filter(|(k, _)| !k.as_str().contains("cookie")).map(|(k, v)| format!("{k}: {v:?}")).collect();
             let body = resp.text().await.unwrap();
             println!("status {status}\n{}\nbody: {}", headers.join("\n"), &body[..body.len().min(800)]);
+        });
+    }
+
+    /// Checks the overnight case: renews twice with the "remember me" ticket only (as if the ticket
+    /// had expired), through Shelf's own code, saving each time. Prints no tickets:
+    /// `cargo test ubisoft_remember_me_live -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn ubisoft_remember_me_live() {
+        use super::*;
+        tauri::async_runtime::block_on(async {
+            let c = reqwest::Client::new();
+            for round in 1..=2 {
+                let raw = secrets::get(secrets::UBISOFT_SESSION).unwrap().expect("not signed in");
+                let mut s: Session = serde_json::from_str(&raw).unwrap();
+                let old_rm = s.remember_me.clone();
+                s.issued_at = 0; // pretend the ticket expired overnight
+                match refresh(&c, &mut s, true).await {
+                    Ok(()) => {
+                        save(&s).unwrap();
+                        println!("round {round}: renewed; got a new remember-me ticket: {}", s.remember_me != old_rm);
+                    }
+                    Err(e) => println!("round {round}: FAILED: {e}"),
+                }
+            }
+        });
+    }
+
+    /// Why renewing fails: tries both renewal methods with the stored session and prints Ubisoft's
+    /// reply for failures only (a successful reply holds tickets):
+    /// `cargo test ubisoft_renew_live -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn ubisoft_renew_live() {
+        use super::*;
+        tauri::async_runtime::block_on(async {
+            let raw = secrets::get(secrets::UBISOFT_SESSION).unwrap().expect("not signed in");
+            let s: Session = serde_json::from_str(&raw).unwrap();
+            println!("remember_me: {}, ticket age: {} h", s.remember_me.is_some(), (crate::db::now() - s.issued_at) / 3600);
+            let c = reqwest::Client::new();
+            let mut tries = vec![];
+            if let Some(rm) = &s.remember_me {
+                tries.push(("rememberMe POST", reqwest::Method::POST, format!("rm_v1 t={rm}")));
+            }
+            tries.push(("ticket PUT", reqwest::Method::PUT, format!("Ubi_v1 t={}", s.ticket)));
+            for (label, method, auth) in tries {
+                for app_id in [APP_ID, "b8fde481-327d-4031-85ce-7c10a202a700"] {
+                    let mut req = c
+                        .request(method.clone(), SESSIONS)
+                        .header(reqwest::header::AUTHORIZATION, &auth)
+                        .header("Ubi-AppId", app_id)
+                        .header(reqwest::header::USER_AGENT, BROWSER_UA)
+                        .header(reqwest::header::ORIGIN, "https://connect.ubisoft.com")
+                        .header(reqwest::header::REFERER, "https://connect.ubisoft.com/");
+                    req = if method == reqwest::Method::POST {
+                        req.json(&json!({ "rememberMe": true }))
+                    } else {
+                        req.header("Ubi-SessionId", &s.session_id).json(&json!({}))
+                    };
+                    let resp = req.send().await.unwrap();
+                    let status = resp.status();
+                    let body = resp.text().await.unwrap_or_default();
+                    if status.is_success() {
+                        println!("{label} with app {app_id}: {status} OK (has rememberMeTicket: {})", body.contains("rememberMeTicket"));
+                    } else {
+                        println!("{label} with app {app_id}: {status} {}", &body[..body.len().min(300)]);
+                    }
+                }
+            }
         });
     }
 }
