@@ -1472,13 +1472,13 @@ select {
 /* Clicking a card opens its page; this round button on hover plays (or installs) right away. */
 .tile-play {
   position: absolute;
-  left: 50%;
-  top: 50%;
+  inset: 0;
+  margin: auto;
   display: grid;
   place-items: center;
   width: 54px;
   height: 54px;
-  margin: -27px 0 0 -27px;
+  padding: 0;
   border: 0;
   border-radius: 50%;
   background: var(--accent);
@@ -1487,12 +1487,6 @@ select {
   opacity: 0;
   transform: scale(0.85);
   transition: opacity 0.15s ease, transform 0.15s ease, background 0.12s;
-}
-.tile-play svg {
-  margin-left: 2px; /* optically centers the triangle */
-}
-.tile-play.install svg {
-  margin-left: 0;
 }
 .tile:hover .tile-play,
 .tile:focus-within .tile-play {
