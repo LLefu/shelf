@@ -4,6 +4,7 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorMessage } from "./api";
 import { ContextMenu, type MenuItem } from "./components/ContextMenu";
+import { GameDetail } from "./components/GameDetail";
 import { GameDialog } from "./components/GameDialog";
 import { GameTile } from "./components/GameTile";
 import { Icon } from "./components/Icon";
@@ -158,12 +159,19 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  const viewRef = useRef(view);
+  viewRef.current = view;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
         e.preventDefault();
-        searchRef.current?.focus();
-        searchRef.current?.select();
+        const v = viewRef.current;
+        if (v.kind === "game") setView(v.from);
+        // After a possible switch back to the library, so the search box is on screen.
+        setTimeout(() => {
+          searchRef.current?.focus();
+          searchRef.current?.select();
+        });
       }
     };
     window.addEventListener("keydown", onKey);
@@ -186,13 +194,22 @@ export default function App() {
     if (view.kind === "collection" && !collections.some((c) => c.id === view.id)) setView({ kind: "all" });
   }, [collections, view]);
 
+  /** The library view on screen, or behind the game page that's open. */
+  const listView = view.kind === "game" ? view.from : view;
+  const detailGame = view.kind === "game" ? games.find((g) => g.id === view.id) : undefined;
+
+  // A game whose page is open disappeared (removed or merged): back to the library.
+  useEffect(() => {
+    if (loaded && view.kind === "game" && !detailGame) setView(view.from);
+  }, [loaded, view, detailGame]);
+
   const visibleGames = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = games.filter((g) => {
       if (installedOnly && !g.installed) return false;
-      if (view.kind === "favorites" && !g.favorite) return false;
-      if (view.kind === "store" && !g.sources.some((s) => s.store === view.store && !s.variant)) return false;
-      if (view.kind === "collection" && !g.collectionIds.includes(view.id)) return false;
+      if (listView.kind === "favorites" && !g.favorite) return false;
+      if (listView.kind === "store" && !g.sources.some((s) => s.store === listView.store && !s.variant)) return false;
+      if (listView.kind === "collection" && !g.collectionIds.includes(listView.id)) return false;
       return !q || g.title.toLowerCase().includes(q);
     });
     const byTitle = (a: Game, b: Game) => a.sortTitle.localeCompare(b.sortTitle, undefined, { numeric: true });
@@ -202,14 +219,26 @@ export default function App() {
 
     };
     return list.sort(cmp[sort]);
-  }, [games, view, search, sort, installedOnly]);
+  }, [games, listView, search, sort, installedOnly]);
 
   const viewTitle =
-    view.kind === "all" ? "All games"
-    : view.kind === "favorites" ? "Favorites"
-    : view.kind === "store" ? STORES[view.store].name
-    : view.kind === "settings" ? "Settings"
-    : (collections.find((c) => c.id === view.id)?.name ?? "");
+    listView.kind === "all" ? "All games"
+    : listView.kind === "favorites" ? "Favorites"
+    : listView.kind === "store" ? STORES[listView.store].name
+    : listView.kind === "settings" ? "Settings"
+    : listView.kind === "collection" ? (collections.find((c) => c.id === listView.id)?.name ?? "")
+    : "";
+
+  /** Opens a game's page; "back" returns to the library view it was opened from. */
+  const openGame = useCallback(
+    (game: Game) => setView((v) => ({ kind: "game", id: game.id, from: v.kind === "game" ? v.from : v })),
+    [],
+  );
+  const closeGame = useCallback(() => setView((v) => (v.kind === "game" ? v.from : v)), []);
+  const launchSource = useCallback(
+    (game: Game, sourceId: number) => api.launchGame(game.id, sourceId).catch(showError),
+    [showError],
+  );
 
   // --- actions -------------------------------------------------------------
 
@@ -398,7 +427,7 @@ export default function App() {
       <Sidebar
         games={games}
         collections={collections}
-        view={view}
+        view={listView}
         onView={setView}
         onCreateCollection={createCollection}
         onCollectionMenu={openCollectionMenu}
@@ -422,7 +451,8 @@ export default function App() {
           </section>
         </main>
       ) : (
-      <main className="main">
+      // Stays mounted (hidden) behind a game's page, so going back keeps the scroll position.
+      <main className="main" style={view.kind === "game" ? { display: "none" } : undefined}>
         <header className="toolbar" data-tauri-drag-region>
           <div className="search">
             <Icon name="search" />
@@ -490,6 +520,7 @@ export default function App() {
                   key={g.id}
                   game={g}
                   running={running.has(g.id)}
+                  onOpen={openGame}
                   onLaunch={launch}
                   onContextMenu={openGameMenu}
                   onQuit={quitGame}
@@ -523,6 +554,24 @@ export default function App() {
           </button>
         </footer>
       </main>
+      )}
+
+      {view.kind === "game" && detailGame && (
+        <main className="main">
+          <GameDetail
+            game={detailGame}
+            running={running.has(detailGame.id)}
+            quitState={quitStates.get(detailGame.id)}
+            backLabel={viewTitle}
+            onBack={closeGame}
+            onLaunch={launch}
+            onLaunchSource={launchSource}
+            onQuit={quitGame}
+            onForceQuit={forceQuitGame}
+            onToggleFavorite={toggleFavorite}
+            onMenu={openGameMenu}
+          />
+        </main>
       )}
 
       <WindowControls />

@@ -9,6 +9,8 @@ const PATHS: Record<string, string> = {
   plus: "M12 5v14M5 12h14",
   search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm9 16-4-4",
   close: "M6 6l12 12M18 6 6 18",
+  back: "M15 5l-7 7 7 7",
+  more: "M5.5 12h.01M12 12h.01M18.5 12h.01",
   stop: "M8.5 6.5h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z",
   store: "M4 9h16l-1-4H5Zm1 0v10h14V9M9 19v-5h6v5",
   layers: "M12 3 2.5 8 12 13l9.5-5L12 3ZM2.5 12.5 12 17.5l9.5-5M2.5 16.5 12 21.5l9.5-5",

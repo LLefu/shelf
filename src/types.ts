@@ -10,6 +10,8 @@ export interface Source {
   launchArgs: string | null;
   playtimeMinutes: number;
   lastPlayed: number | null;
+  /** Steam: "owned", or "family" (borrowed through Steam Families). */
+  ownership: string | null;
   /** A hidden test build of this game (experimental, playtest…): only its playtime counts. */
   variant: boolean;
   /** The store's own name for this copy, e.g. "Satisfactory Experimental". */
@@ -59,7 +61,9 @@ export type View =
   | { kind: "favorites" }
   | { kind: "store"; store: StoreId }
   | { kind: "collection"; id: number }
-  | { kind: "settings" };
+  | { kind: "settings" }
+  /** A game's detail page; `from` is the view to go back to. */
+  | { kind: "game"; id: number; from: View };
 
 export type SortKey = "lastPlayed" | "playtime";
 
@@ -141,4 +145,35 @@ export interface StoreStatus {
   signedIn: boolean;
   /** The last sync couldn't use the sign-in (expired): it needs to be redone. */
   signInProblem: boolean;
+}
+
+/** Store info for a game's detail page (looked up once, then saved). */
+export interface GameDetails {
+  /** False when no store knew the game. */
+  found: boolean;
+  description: string | null;
+  developers: string[];
+  publishers: string[];
+  releaseDate: string | null;
+  genres: string[];
+  metacritic: number | null;
+  /** Wide banner image (local path). */
+  heroPath: string | null;
+  /** Transparent logo image (local path). */
+  logoPath: string | null;
+}
+
+/** One session Shelf tracked (unix seconds). */
+export interface PlaySession {
+  startedAt: number;
+  endedAt: number;
+  store: StoreId | null;
+}
+
+export interface GameSessions {
+  count: number;
+  totalSeconds: number;
+  firstPlayed: number | null;
+  /** Newest first. */
+  recent: PlaySession[];
 }

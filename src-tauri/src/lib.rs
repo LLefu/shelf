@@ -1,5 +1,6 @@
 mod commands;
 mod db;
+mod details;
 mod error;
 mod launcher;
 mod library;
@@ -116,6 +117,8 @@ pub fn run() {
             commands::resolve_shortcut,
             commands::launch_game,
             commands::open_game_location,
+            commands::game_details,
+            commands::game_sessions,
             commands::install_game,
             commands::get_sgdb_settings,
             commands::save_sgdb_key,

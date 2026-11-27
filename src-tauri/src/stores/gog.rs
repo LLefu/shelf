@@ -168,6 +168,78 @@ pub async fn product_info(client: &reqwest::Client, id: u64) -> Result<Option<(S
     Ok(Some((product.title, is_game, g.links.and_then(|l| l.box_art).map(|b| b.href))))
 }
 
+/// What GOG's catalog says about a game, for its detail page.
+pub struct ProductDetails {
+    pub description: Option<String>,
+    pub developers: Vec<String>,
+    pub publishers: Vec<String>,
+    /// e.g. "26 Oct, 2007" (the same style as Steam's).
+    pub release_date: Option<String>,
+    pub genres: Vec<String>,
+    /// Wide background art.
+    pub background_url: Option<String>,
+}
+
+/// Catalog details of a product (public, no sign-in). `None` when GOG doesn't know it.
+pub async fn product_details(client: &reqwest::Client, id: &str) -> Option<ProductDetails> {
+    let resp = client.get(format!("https://api.gog.com/v2/games/{id}")).query(&[("locale", "en-US")]).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let g: serde_json::Value = resp.json().await.ok()?;
+    let e = &g["_embedded"];
+    let names = |v: &serde_json::Value| -> Vec<String> {
+        v.as_array().map(|a| a.iter().filter_map(|x| x["name"].as_str().map(str::to_string)).collect()).unwrap_or_default()
+    };
+    let description = g["description"]
+        .as_str()
+        .or(g["overview"].as_str())
+        .map(|html| first_paragraphs(&crate::stores::html_to_text(html), 600))
+        .filter(|s| !s.is_empty());
+    let publishers = match names(&e["publishers"]) {
+        p if !p.is_empty() => p,
+        _ => e["publisher"]["name"].as_str().map(|p| vec![p.to_string()]).unwrap_or_default(),
+    };
+    Some(ProductDetails {
+        description,
+        developers: names(&e["developers"]),
+        publishers,
+        release_date: e["product"]["globalReleaseDate"].as_str().and_then(format_date),
+        // Top-level tags are the genres ("Role-playing", "Action"…).
+        genres: e["tags"]
+            .as_array()
+            .map(|a| a.iter().filter(|t| t["level"].as_i64() == Some(1)).filter_map(|t| t["name"].as_str().map(str::to_string)).collect())
+            .unwrap_or_default(),
+        background_url: ["galaxyBackgroundImage", "backgroundImage"]
+            .iter()
+            .find_map(|k| g["_links"][k]["href"].as_str().map(str::to_string)),
+    })
+}
+
+/// Whole paragraphs from the start of `text`, stopping once `max` characters are reached
+/// (always at least the first paragraph).
+fn first_paragraphs(text: &str, max: usize) -> String {
+    let mut out = String::new();
+    for para in text.split("\n\n") {
+        if !out.is_empty() && out.chars().count() + para.chars().count() > max {
+            break;
+        }
+        if !out.is_empty() {
+            out.push_str("\n\n");
+        }
+        out.push_str(para);
+    }
+    out
+}
+
+/// "2007-10-26T00:00:00+02:00" -> "26 Oct, 2007".
+fn format_date(iso: &str) -> Option<String> {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let mut parts = iso.get(..10)?.split('-');
+    let (y, m, d) = (parts.next()?, parts.next()?.parse::<usize>().ok()?, parts.next()?.parse::<u32>().ok()?);
+    Some(format!("{d} {}, {y}", MONTHS.get(m.checked_sub(1)?)?))
+}
+
 // ---------- installed games ----------
 
 /// Installed GOG games from the registry. DLC entries (no executable of their own) are skipped.

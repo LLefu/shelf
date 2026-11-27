@@ -1,0 +1,412 @@
+import { convertFileSrc } from "@tauri-apps/api/core";
+import { useEffect, useState } from "react";
+import { api } from "../api";
+import { STORES, canInstall, formatLastPlayed, formatPlaytime, installStore } from "../stores";
+import type { Game, GameDetails, GameSessions, QuitState } from "../types";
+import { Icon } from "./Icon";
+import { StoreIcon } from "./StoreIcon";
+
+interface Props {
+  game: Game;
+  running: boolean;
+  quitState?: QuitState;
+  /** Name of the view "back" returns to, e.g. "All games". */
+  backLabel: string;
+  onBack: () => void;
+  onLaunch: (game: Game) => void;
+  onLaunchSource: (game: Game, sourceId: number) => void;
+  onQuit: (game: Game) => void;
+  onForceQuit: (game: Game) => void;
+  onToggleFavorite: (game: Game) => void;
+  onMenu: (game: Game, x: number, y: number) => void;
+}
+
+/** A game's own page: banner, stats, the stores you own it on, store info and your sessions. */
+export function GameDetail(props: Props) {
+  const { game, running, backLabel, onBack, onMenu, onToggleFavorite } = props;
+  const [details, setDetails] = useState<GameDetails | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [sessions, setSessions] = useState<GameSessions | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    setDetails(null);
+    setLoading(true);
+    api
+      .gameDetails(game.id)
+      .then((d) => live && setDetails(d))
+      .catch(() => {})
+      .finally(() => live && setLoading(false));
+    return () => {
+      live = false;
+    };
+  }, [game.id]);
+
+  // Reloaded when a session starts or ends.
+  useEffect(() => {
+    let live = true;
+    api
+      .gameSessions(game.id)
+      .then((s) => live && setSessions(s))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [game.id, running, game.lastPlayed]);
+
+  // Escape and the mouse's back button go back, unless a menu or dialog is open.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.target instanceof HTMLInputElement) return;
+      if (document.querySelector(".backdrop, .menu")) return;
+      onBack();
+    };
+    const onMouse = (e: MouseEvent) => {
+      if (e.button === 3) {
+        e.preventDefault();
+        onBack();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("mouseup", onMouse);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("mouseup", onMouse);
+    };
+  }, [onBack]);
+
+  return (
+    <div className="detail-scroll">
+      <Hero
+        game={game}
+        details={details}
+        backLabel={backLabel}
+        onBack={onBack}
+        actions={
+          <>
+            <PrimaryAction {...props} />
+            <button
+              className={`btn icon-only${game.favorite ? " on" : ""}`}
+              title={game.favorite ? "Remove from favorites" : "Add to favorites"}
+              onClick={() => onToggleFavorite(game)}
+            >
+              <Icon name={game.favorite ? "star-filled" : "star"} size={18} />
+            </button>
+            <button
+              className="btn icon-only"
+              title="More"
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                onMenu(game, r.left, r.bottom + 6);
+              }}
+            >
+              <Icon name="more" size={18} />
+            </button>
+          </>
+        }
+      />
+
+      <div className="detail-body">
+        <Stats game={game} running={running} sessions={sessions} />
+        <div className="detail-columns">
+          <div className="detail-main">
+            <About details={details} loading={loading} />
+            <Sessions sessions={sessions} />
+          </div>
+          <aside className="detail-side">
+            <Copies {...props} />
+          </aside>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------- banner ----------
+
+function Hero({
+  game,
+  details,
+  backLabel,
+  onBack,
+  actions,
+}: {
+  game: Game;
+  details: GameDetails | null;
+  backLabel: string;
+  onBack: () => void;
+  actions: React.ReactNode;
+}) {
+  const [heroLoaded, setHeroLoaded] = useState(false);
+  const [logoFailed, setLogoFailed] = useState(false);
+  useEffect(() => {
+    setHeroLoaded(false);
+    setLogoFailed(false);
+  }, [game.id]);
+
+  const hero = details?.heroPath;
+  const logo = details?.logoPath && !logoFailed ? details.logoPath : null;
+  return (
+    <header className="detail-hero" data-tauri-drag-region>
+      {/* Without a banner, the cover blurred into a backdrop. */}
+      {game.coverPath && !hero && (
+        <img className="hero-art blurred" src={convertFileSrc(game.coverPath)} alt="" draggable={false} data-tauri-drag-region />
+      )}
+      {hero && (
+        <img
+          className={`hero-art${heroLoaded ? " loaded" : ""}`}
+          src={convertFileSrc(hero)}
+          alt=""
+          draggable={false}
+          onLoad={() => setHeroLoaded(true)}
+          data-tauri-drag-region
+        />
+      )}
+      <div className="hero-fade" data-tauri-drag-region />
+
+      <button className="detail-back" onClick={onBack}>
+        <Icon name="back" size={14} /> {backLabel}
+      </button>
+
+      <div className="hero-content" data-tauri-drag-region>
+        {logo ? (
+          <img className="hero-logo" src={convertFileSrc(logo)} alt={game.title} draggable={false} onError={() => setLogoFailed(true)} />
+        ) : (
+          <h1 className="hero-title">{game.title}</h1>
+        )}
+        <div className="hero-actions">{actions}</div>
+      </div>
+    </header>
+  );
+}
+
+/** Play, Quit (Closing… / Force quit) or Install, like the card. */
+function PrimaryAction({ game, running, quitState, onLaunch, onQuit, onForceQuit }: Props) {
+  if (running) {
+    if (quitState === "stuck")
+      return (
+        <button className="btn danger big" onClick={() => onForceQuit(game)}>
+          <Icon name="stop" size={16} /> Force quit
+        </button>
+      );
+    if (quitState === "closing")
+      return (
+        <button className="btn big" disabled>
+          <span className="spinner" /> Closing…
+        </button>
+      );
+    return (
+      <button className="btn big quit" onClick={() => onQuit(game)}>
+        <Icon name="stop" size={16} /> Quit
+      </button>
+    );
+  }
+  if (game.installed)
+    return (
+      <button className="btn primary big" onClick={() => onLaunch(game)}>
+        <Icon name="play" size={16} /> Play
+      </button>
+    );
+  if (canInstall(game))
+    return (
+      <button className="btn primary big" onClick={() => onLaunch(game)}>
+        <Icon name="download" size={16} /> Install via {STORES[installStore(game)!].name}
+      </button>
+    );
+  return (
+    <button className="btn big" onClick={() => onLaunch(game)}>
+      Not installed
+    </button>
+  );
+}
+
+// ---------- stats ----------
+
+function Stats({ game, running, sessions }: { game: Game; running: boolean; sessions: GameSessions | null }) {
+  const a = game.achievements;
+  return (
+    <div className="detail-stats">
+      <Stat label="Played" value={game.playtimeMinutes > 0 ? formatPlaytime(game.playtimeMinutes) : "Not yet"} />
+      <Stat label="Last played" value={running ? "Playing now" : formatLastPlayed(game.lastPlayed)} />
+      <Stat
+        label="Sessions in Shelf"
+        value={sessions ? String(sessions.count) : "–"}
+        sub={sessions?.firstPlayed ? `since ${formatDate(sessions.firstPlayed)}` : undefined}
+      />
+      {a && a.total > 0 && (
+        <Stat label="Achievements" value={`${a.unlocked} / ${a.total}`}>
+          <div className="stat-bar">
+            <span style={{ width: `${(100 * a.unlocked) / a.total}%` }} />
+          </div>
+        </Stat>
+      )}
+    </div>
+  );
+}
+
+function Stat({ label, value, sub, children }: { label: string; value: string; sub?: string; children?: React.ReactNode }) {
+  return (
+    <div className="stat">
+      <div className="stat-label">{label}</div>
+      <div className="stat-value">{value}</div>
+      {sub && <div className="stat-sub">{sub}</div>}
+      {children}
+    </div>
+  );
+}
+
+// ---------- copies per store ----------
+
+function Copies({ game, running, onLaunchSource }: Props) {
+  const copies = game.sources.filter((s) => !s.variant);
+  const tests = game.sources.filter((s) => s.variant);
+  const installedCount = copies.filter((s) => s.installed).length;
+  return (
+    <section className="detail-section">
+      <h2>{copies.length === 1 ? "Your copy" : "Your copies"}</h2>
+      <div className="copies">
+        {copies.map((s) => (
+          <div key={s.id} className="copy">
+            <StoreIcon store={s.store} size={18} />
+            <div className="copy-info">
+              <div className="copy-name">{STORES[s.store].name}</div>
+              <div className="copy-meta">
+                {s.installed ? <span className="ok">Installed</span> : "Not installed"}
+                {s.ownership === "family" && " · Steam Family"}
+              </div>
+            </div>
+            <div className="copy-time">{s.playtimeMinutes > 0 ? formatPlaytime(s.playtimeMinutes) : ""}</div>
+            {/* With several installed copies, pick which one to start. */}
+            {installedCount > 1 && s.installed && !running && (
+              <button className="btn small" onClick={() => onLaunchSource(game, s.id)} title={`Play via ${STORES[s.store].name}`}>
+                <Icon name="play" size={12} />
+              </button>
+            )}
+          </div>
+        ))}
+        {tests.map((s) => (
+          <div key={s.id} className="copy test">
+            <StoreIcon store={s.store} size={18} />
+            <div className="copy-info">
+              <div className="copy-name">{s.storeTitle ?? STORES[s.store].name}</div>
+              <div className="copy-meta">Test build · counts toward playtime</div>
+            </div>
+            <div className="copy-time">{s.playtimeMinutes > 0 ? formatPlaytime(s.playtimeMinutes) : ""}</div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+// ---------- about ----------
+
+function About({ details, loading }: { details: GameDetails | null; loading: boolean }) {
+  if (loading && !details)
+    return (
+      <section className="detail-section">
+        <h2>About</h2>
+        <div className="skeleton" />
+        <div className="skeleton short" />
+      </section>
+    );
+  if (!details?.found) return null;
+  const facts: [string, string][] = [];
+  if (details.developers.length) facts.push([details.developers.length > 1 ? "Developers" : "Developer", details.developers.join(", ")]);
+  if (details.publishers.length) facts.push([details.publishers.length > 1 ? "Publishers" : "Publisher", details.publishers.join(", ")]);
+  if (details.releaseDate) facts.push(["Released", details.releaseDate]);
+  return (
+    <section className="detail-section">
+      <h2>About</h2>
+      {details.description && <p className="detail-description">{details.description}</p>}
+      {(facts.length > 0 || details.genres.length > 0 || details.metacritic) && (
+        <dl className="facts">
+          {facts.map(([k, v]) => (
+            <div key={k}>
+              <dt>{k}</dt>
+              <dd>{v}</dd>
+            </div>
+          ))}
+          {details.genres.length > 0 && (
+            <div className="wide">
+              <dt>Genres</dt>
+              <dd className="chips">
+                {details.genres.map((g) => (
+                  <span key={g} className="chip">
+                    {g}
+                  </span>
+                ))}
+              </dd>
+            </div>
+          )}
+          {details.metacritic != null && (
+            <div>
+              <dt>Metacritic</dt>
+              <dd>
+                <span className={`metacritic ${details.metacritic >= 75 ? "good" : details.metacritic >= 50 ? "mixed" : "bad"}`}>
+                  {details.metacritic}
+                </span>
+              </dd>
+            </div>
+          )}
+        </dl>
+      )}
+    </section>
+  );
+}
+
+// ---------- sessions ----------
+
+function Sessions({ sessions }: { sessions: GameSessions | null }) {
+  if (!sessions) return null;
+  return (
+    <section className="detail-section">
+      <h2>Your sessions</h2>
+      {sessions.recent.length === 0 ? (
+        <p className="muted">No sessions yet. Shelf records one every time you play this game.</p>
+      ) : (
+        <div className="sessions">
+          {sessions.recent.map((s) => (
+            <div key={s.startedAt} className="session">
+              <span className="session-date">{formatDate(s.startedAt, true)}</span>
+              <span className="session-time">
+                {formatTime(s.startedAt)} – {formatTime(s.endedAt)}
+              </span>
+              {s.store && <StoreIcon store={s.store} size={13} />}
+              <span className="session-length">{formatDuration(s.endedAt - s.startedAt)}</span>
+            </div>
+          ))}
+          {sessions.count > sessions.recent.length && (
+            <p className="muted small">
+              {sessions.count - sessions.recent.length} earlier {sessions.count - sessions.recent.length === 1 ? "session" : "sessions"} ·{" "}
+              {formatDuration(sessions.totalSeconds)} in total
+            </p>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+// ---------- formatting ----------
+
+/** "26 Nov" (or "26 Nov 2025" in another year); with `weekday`, "Wed 26 Nov". */
+function formatDate(ts: number, weekday = false): string {
+  const d = new Date(ts * 1000);
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  return d.toLocaleDateString(undefined, {
+    weekday: weekday ? "short" : undefined,
+    day: "numeric",
+    month: "short",
+    year: sameYear ? undefined : "numeric",
+  });
+}
+
+function formatTime(ts: number): string {
+  return new Date(ts * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+}
+
+function formatDuration(seconds: number): string {
+  const minutes = Math.round(seconds / 60);
+  return minutes < 1 ? "< 1 min" : formatPlaytime(minutes);
+}

@@ -9,6 +9,9 @@ import { StoreIcon } from "./StoreIcon";
 interface Props {
   game: Game;
   running: boolean;
+  /** Opens the game's page (clicking the card). */
+  onOpen: (game: Game) => void;
+  /** Plays or installs right away (the round button on hover). */
   onLaunch: (game: Game) => void;
   onContextMenu: (game: Game, x: number, y: number) => void;
   onQuit: (game: Game) => void;
@@ -16,7 +19,7 @@ interface Props {
   quitState?: QuitState;
 }
 
-export const GameTile = memo(function GameTile({ game, running, onLaunch, onContextMenu, onQuit, onForceQuit, quitState }: Props) {
+export const GameTile = memo(function GameTile({ game, running, onOpen, onLaunch, onContextMenu, onQuit, onForceQuit, quitState }: Props) {
   // Hidden test builds (experimental, playtest…) only add playtime; they get no store badge.
   const stores = [...new Set(game.sources.filter((s) => !s.variant).map((s) => s.store))];
   const installable = !game.installed && canInstall(game);
@@ -25,20 +28,12 @@ export const GameTile = memo(function GameTile({ game, running, onLaunch, onCont
       className={`tile${game.installed ? "" : " not-installed"}${running ? " running" : ""}`}
       role="button"
       tabIndex={0}
-      aria-label={
-        running
-          ? `${game.title} is running`
-          : game.installed
-            ? `Play ${game.title}`
-            : installable
-              ? `Install ${game.title} via ${STORES[installStore(game)!].name}`
-              : game.title
-      }
-      onClick={() => onLaunch(game)}
+      aria-label={running ? `${game.title} (running)` : game.title}
+      onClick={() => onOpen(game)}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          onLaunch(game);
+          onOpen(game);
         }
       }}
       onContextMenu={(e) => {
@@ -64,6 +59,21 @@ export const GameTile = memo(function GameTile({ game, running, onLaunch, onCont
         </div>
 
         {game.achievements && <AchievementRing achievements={game.achievements} />}
+
+        {!running && (game.installed || installable) && (
+          <button
+            className={`tile-play${game.installed ? "" : " install"}`}
+            tabIndex={-1}
+            title={game.installed ? "Play" : `Install via ${STORES[installStore(game)!].name}`}
+            aria-label={game.installed ? `Play ${game.title}` : `Install ${game.title}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onLaunch(game);
+            }}
+          >
+            <Icon name={game.installed ? "play" : "download"} size={22} />
+          </button>
+        )}
 
         {running && quitState === "closing" && (
           <div className="playing-pill closing">

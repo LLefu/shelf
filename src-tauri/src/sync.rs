@@ -495,7 +495,7 @@ fn save_art(app: &AppHandle, game_id: i64, file: Option<&str>) {
 }
 
 /// Downloads the first URL that returns an image. Returns whether one was saved.
-async fn download_first(client: &reqwest::Client, urls: &[String], dest: &Path) -> bool {
+pub(crate) async fn download_first(client: &reqwest::Client, urls: &[String], dest: &Path) -> bool {
     for url in urls {
         let Ok(resp) = client.get(url).send().await else { continue };
         let is_image = resp

@@ -239,13 +239,27 @@ pub fn normalize_title(s: &str) -> String {
 
 /// Portrait art Steam has already cached locally (`librarycache/<appid>/[<hash>/]library_600x900.jpg`).
 pub fn local_portrait(root: &Path, appid: &str) -> Option<PathBuf> {
-    let cache = root.join("appcache").join("librarycache");
-    let legacy = cache.join(format!("{appid}_library_600x900.jpg"));
+    let legacy = root.join("appcache").join("librarycache").join(format!("{appid}_library_600x900.jpg"));
     if legacy.is_file() {
         return Some(legacy);
     }
-    let dir = cache.join(appid);
-    for name in ["library_600x900.jpg", "library_capsule.jpg"] {
+    local_art(root, appid, &["library_600x900.jpg", "library_capsule.jpg"])
+}
+
+/// The wide library banner Steam has cached locally, if any.
+pub fn local_hero(root: &Path, appid: &str) -> Option<PathBuf> {
+    local_art(root, appid, &["library_hero.jpg"])
+}
+
+/// The game logo Steam has cached locally, if any.
+pub fn local_logo(root: &Path, appid: &str) -> Option<PathBuf> {
+    local_art(root, appid, &["logo.png"])
+}
+
+/// The first of `names` in Steam's art cache for an app (`librarycache/<appid>/[<hash>/]<name>`).
+fn local_art(root: &Path, appid: &str, names: &[&str]) -> Option<PathBuf> {
+    let dir = root.join("appcache").join("librarycache").join(appid);
+    for &name in names {
         let direct = dir.join(name);
         if direct.is_file() {
             return Some(direct);
@@ -348,11 +362,38 @@ struct Assets {
     asset_url_format: Option<String>,
     library_capsule: Option<String>,
     library_capsule_2x: Option<String>,
+    library_hero: Option<String>,
+    library_hero_2x: Option<String>,
 }
 
 /// Exact portrait URLs from the store API. Newer games keep art under hashed paths that
 /// [`portrait_urls`] can't guess.
 pub async fn store_portrait_urls(client: &reqwest::Client, appid: &str) -> Vec<String> {
+    store_asset_urls(client, appid, |a| [a.library_capsule_2x.clone(), a.library_capsule.clone()]).await
+}
+
+/// Exact URLs of the wide library banner ("hero") from the store API, best first.
+pub async fn store_hero_urls(client: &reqwest::Client, appid: &str) -> Vec<String> {
+    store_asset_urls(client, appid, |a| [a.library_hero_2x.clone(), a.library_hero.clone()]).await
+}
+
+/// CDN URLs to try for the wide library banner when the store API doesn't answer.
+pub fn hero_urls(appid: &str) -> [String; 2] {
+    [
+        format!("https://shared.steamstatic.com/store_item_assets/steam/apps/{appid}/library_hero.jpg"),
+        format!("https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/library_hero.jpg"),
+    ]
+}
+
+/// CDN URLs to try for the game's logo (transparent PNG, drawn over the banner).
+pub fn logo_urls(appid: &str) -> [String; 2] {
+    [
+        format!("https://shared.steamstatic.com/store_item_assets/steam/apps/{appid}/logo.png"),
+        format!("https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/logo.png"),
+    ]
+}
+
+async fn store_asset_urls(client: &reqwest::Client, appid: &str, pick: impl Fn(&Assets) -> [Option<String>; 2]) -> Vec<String> {
     let Ok(appid_num) = appid.parse::<u32>() else { return Vec::new() };
     let input = serde_json::json!({
         "ids": [{ "appid": appid_num }],
@@ -374,12 +415,52 @@ pub async fn store_portrait_urls(client: &reqwest::Client, appid: &str) -> Vec<S
     let Some(assets) = resp.and_then(|r| r.response.store_items.into_iter().next()).and_then(|i| i.assets) else {
         return Vec::new();
     };
-    let Some(format) = assets.asset_url_format else { return Vec::new() };
-    [assets.library_capsule_2x, assets.library_capsule]
+    let Some(format) = assets.asset_url_format.clone() else { return Vec::new() };
+    pick(&assets)
         .into_iter()
         .flatten()
         .map(|file| format!("https://shared.akamai.steamstatic.com/store_item_assets/{}", format.replace("${FILENAME}", &file)))
         .collect()
+}
+
+/// What the Steam store page says about a game.
+pub struct AppDetails {
+    pub description: Option<String>,
+    pub developers: Vec<String>,
+    pub publishers: Vec<String>,
+    pub release_date: Option<String>,
+    pub genres: Vec<String>,
+    pub metacritic: Option<i64>,
+}
+
+/// The store page details of an app (public, no sign-in). `None` when Steam doesn't list it.
+pub async fn app_details(client: &reqwest::Client, appid: &str) -> Option<AppDetails> {
+    let resp: serde_json::Value = client
+        .get("https://store.steampowered.com/api/appdetails")
+        .query(&[("appids", appid), ("l", "english"), ("cc", "US")])
+        .send()
+        .await
+        .ok()?
+        .json()
+        .await
+        .ok()?;
+    let d = resp.get(appid).filter(|e| e["success"].as_bool() == Some(true))?.get("data")?;
+    let strings = |v: &serde_json::Value| -> Vec<String> {
+        v.as_array()
+            .map(|a| a.iter().filter_map(|s| s.as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect())
+            .unwrap_or_default()
+    };
+    Some(AppDetails {
+        description: d["short_description"].as_str().map(crate::stores::html_to_text).filter(|s| !s.is_empty()),
+        developers: strings(&d["developers"]),
+        publishers: strings(&d["publishers"]),
+        release_date: d["release_date"]["date"].as_str().map(str::to_string).filter(|s| !s.is_empty()),
+        genres: d["genres"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|g| g["description"].as_str().map(str::to_string)).collect())
+            .unwrap_or_default(),
+        metacritic: d["metacritic"]["score"].as_i64(),
+    })
 }
 
 /// CDN URLs to try for portrait art, best first.

@@ -173,6 +173,18 @@ pub fn resolve_shortcut(path: String) -> Result<crate::shortcut::Shortcut> {
     crate::shortcut::resolve(&path)
 }
 
+/// Store info for a game's detail page (looked up the first time, then saved).
+#[tauri::command]
+pub async fn game_details(app: AppHandle, game_id: i64) -> Result<crate::details::GameDetails> {
+    crate::details::get(&app, game_id).await
+}
+
+/// The sessions Shelf tracked for a game: totals and the most recent ones.
+#[tauri::command]
+pub fn game_sessions(state: State<'_, AppState>, game_id: i64) -> Result<crate::details::Sessions> {
+    crate::details::sessions(&state.conn(), game_id, 10)
+}
+
 #[tauri::command]
 pub fn open_game_location(app: AppHandle, game_id: i64) -> Result<()> {
     launcher::open_location(&app, game_id)

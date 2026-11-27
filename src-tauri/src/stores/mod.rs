@@ -149,9 +149,108 @@ pub fn classify_title(title: &str) -> Kind {
     Kind::Game
 }
 
+/// Plain text from a store's HTML description: tags removed, entities decoded, line breaks kept
+/// and paragraphs separated by one blank line.
+pub fn html_to_text(html: &str) -> String {
+    let mut text = String::with_capacity(html.len());
+    let mut rest = html;
+    // Line breaks in the HTML source are just spaces; only tags break lines.
+    let push_text = |text: &mut String, s: &str| text.extend(s.chars().map(|c| if c == '\n' || c == '\r' { ' ' } else { c }));
+    while let Some(start) = rest.find('<') {
+        push_text(&mut text, &rest[..start]);
+        let Some(end) = rest[start..].find('>') else {
+            // A lone "<" in the text, not a tag.
+            rest = &rest[start..];
+            break;
+        };
+        let tag = rest[start + 1..start + end].trim().to_ascii_lowercase();
+        let name = tag.trim_start_matches('/').split(|c: char| c.is_whitespace() || c == '/').next().unwrap_or("");
+        match name {
+            "br" => text.push('\n'),
+            "p" | "div" | "ul" | "ol" | "h1" | "h2" | "h3" | "h4" | "h5" => text.push_str("\n\n"),
+            "li" if !tag.starts_with('/') => text.push_str("\n• "),
+            _ => {}
+        }
+        rest = &rest[start + end + 1..];
+    }
+    push_text(&mut text, rest);
+
+    let text = decode_entities(&text);
+    let mut out: Vec<String> = Vec::new();
+    for para in text.split("\n\n") {
+        let lines: Vec<String> = para
+            .lines()
+            .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|l| !l.is_empty())
+            .collect();
+        if !lines.is_empty() {
+            out.push(lines.join("\n"));
+        }
+    }
+    out.join("\n\n")
+}
+
+fn decode_entities(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let Some(end) = rest[..rest.len().min(12)].find(';') else {
+            out.push('&');
+            rest = &rest[1..];
+            continue;
+        };
+        let entity = &rest[1..end];
+        let decoded = match entity {
+            "amp" => Some('&'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "nbsp" => Some(' '),
+            "ndash" => Some('–'),
+            "mdash" => Some('—'),
+            "hellip" => Some('…'),
+            "rsquo" => Some('’'),
+            "lsquo" => Some('‘'),
+            "rdquo" => Some('”'),
+            "ldquo" => Some('“'),
+            _ => entity
+                .strip_prefix("#x")
+                .or_else(|| entity.strip_prefix("#X"))
+                .and_then(|h| u32::from_str_radix(h, 16).ok())
+                .or_else(|| entity.strip_prefix('#').and_then(|d| d.parse().ok()))
+                .and_then(char::from_u32),
+        };
+        match decoded {
+            Some(c) => {
+                out.push(c);
+                rest = &rest[end + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{classify_title, Kind};
+    use super::{classify_title, html_to_text, Kind};
+
+    #[test]
+    fn store_html_becomes_plain_text() {
+        let html = "\n\n<p>\nThe Witcher is a <b>role-playing</b> game.<br>\nSecond&nbsp;line &amp; more &quot;quoted&quot; &#39;x&#39;</p><p>Next   paragraph.</p>";
+        assert_eq!(
+            html_to_text(html),
+            "The Witcher is a role-playing game.\nSecond line & more \"quoted\" 'x'\n\nNext paragraph."
+        );
+        assert_eq!(html_to_text("Fish &amp; chips &unknown; 5 < 6"), "Fish & chips &unknown; 5 < 6");
+    }
 
     fn variant(s: &str) -> Kind {
         Kind::Variant(s.into())

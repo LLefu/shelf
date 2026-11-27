@@ -108,6 +108,23 @@ CREATE TABLE catalog_cache (
 r#"
 ALTER TABLE game_source ADD COLUMN variant INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE game_source ADD COLUMN store_title TEXT;
+"#,
+// 8: the detail page's store info, looked up the first time a game's page opens. `found` is 0
+// when no store knew the game (looked up again after a while). Lists are newline-separated.
+r#"
+CREATE TABLE game_details (
+    game_id      INTEGER PRIMARY KEY REFERENCES game(id) ON DELETE CASCADE,
+    found        INTEGER NOT NULL,
+    description  TEXT,
+    developers   TEXT,
+    publishers   TEXT,
+    release_date TEXT,
+    genres       TEXT,
+    metacritic   INTEGER,
+    hero_file    TEXT,
+    logo_file    TEXT,
+    fetched_at   INTEGER NOT NULL
+);
 "#];
 
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
