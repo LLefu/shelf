@@ -107,8 +107,8 @@ pub async fn set_cover_from_url(app: AppHandle, game_id: i64, url: String) -> Re
 }
 
 #[tauri::command]
-pub fn install_game(app: AppHandle, game_id: i64) -> Result<()> {
-    launcher::install(&app, game_id)
+pub fn install_game(app: AppHandle, game_id: i64, source_id: Option<i64>) -> Result<()> {
+    launcher::install(&app, game_id, source_id)
 }
 
 #[tauri::command]

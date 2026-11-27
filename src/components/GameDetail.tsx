@@ -1,7 +1,7 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { STORES, canInstall, formatLastPlayed, formatPlaytime, installStore } from "../stores";
+import { STORES, canInstall, formatLastPlayed, formatPlaytime, installSources, installStore } from "../stores";
 import type { Game, GameDetails, GameSessions, QuitState } from "../types";
 import { Icon } from "./Icon";
 import { StoreIcon } from "./StoreIcon";
@@ -13,7 +13,8 @@ interface Props {
   /** Name of the view "back" returns to, e.g. "All games". */
   backLabel: string;
   onBack: () => void;
-  onLaunch: (game: Game) => void;
+  /** Plays or installs; (x, y) is where to ask which store when several can install it. */
+  onLaunch: (game: Game, x?: number, y?: number) => void;
   onLaunchSource: (game: Game, sourceId: number) => void;
   onQuit: (game: Game) => void;
   onForceQuit: (game: Game) => void;
@@ -77,11 +78,17 @@ export function GameDetail(props: Props) {
 
   return (
     <div className="detail-scroll">
+      {/* Pinned to the top while scrolling. */}
+      <div className="detail-back-bar">
+        {/* The window's drag strip on this page (the title bar's height), behind the back button. */}
+        <div className="detail-drag" data-tauri-drag-region />
+        <button className="detail-back" onClick={onBack}>
+          <Icon name="back" size={14} /> {backLabel}
+        </button>
+      </div>
       <Hero
         game={game}
         details={details}
-        backLabel={backLabel}
-        onBack={onBack}
         actions={
           <>
             <PrimaryAction {...props} />
@@ -127,14 +134,10 @@ export function GameDetail(props: Props) {
 function Hero({
   game,
   details,
-  backLabel,
-  onBack,
   actions,
 }: {
   game: Game;
   details: GameDetails | null;
-  backLabel: string;
-  onBack: () => void;
   actions: React.ReactNode;
 }) {
   const [heroLoaded, setHeroLoaded] = useState(false);
@@ -147,10 +150,10 @@ function Hero({
   const hero = details?.heroPath;
   const logo = details?.logoPath && !logoFailed ? details.logoPath : null;
   return (
-    <header className="detail-hero" data-tauri-drag-region>
+    <header className="detail-hero">
       {/* Without a banner, the cover blurred into a backdrop. */}
       {game.coverPath && !hero && (
-        <img className="hero-art blurred" src={convertFileSrc(game.coverPath)} alt="" draggable={false} data-tauri-drag-region />
+        <img className="hero-art blurred" src={convertFileSrc(game.coverPath)} alt="" draggable={false} />
       )}
       {hero && (
         <img
@@ -159,16 +162,11 @@ function Hero({
           alt=""
           draggable={false}
           onLoad={() => setHeroLoaded(true)}
-          data-tauri-drag-region
         />
       )}
-      <div className="hero-fade" data-tauri-drag-region />
+      <div className="hero-fade" />
 
-      <button className="detail-back" onClick={onBack}>
-        <Icon name="back" size={14} /> {backLabel}
-      </button>
-
-      <div className="hero-content" data-tauri-drag-region>
+      <div className="hero-content">
         {logo ? (
           <img className="hero-logo" src={convertFileSrc(logo)} alt={game.title} draggable={false} onError={() => setLogoFailed(true)} />
         ) : (
@@ -207,12 +205,20 @@ function PrimaryAction({ game, running, quitState, onLaunch, onQuit, onForceQuit
         <Icon name="play" size={16} /> Play
       </button>
     );
-  if (canInstall(game))
+  if (canInstall(game)) {
+    const several = installSources(game).length > 1;
     return (
-      <button className="btn primary big" onClick={() => onLaunch(game)}>
-        <Icon name="download" size={16} /> Install via {STORES[installStore(game)!].name}
+      <button
+        className="btn primary big"
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          onLaunch(game, r.left, r.bottom + 6);
+        }}
+      >
+        <Icon name="download" size={16} /> {several ? "Install…" : `Install via ${STORES[installStore(game)!].name}`}
       </button>
     );
+  }
   return (
     <button className="btn big" onClick={() => onLaunch(game)}>
       Not installed

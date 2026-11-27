@@ -1,4 +1,4 @@
-import type { Game, StoreId } from "./types";
+import type { Game, Source, StoreId } from "./types";
 
 export interface StoreMeta {
   name: string;
@@ -37,12 +37,19 @@ export function formatLastPlayed(ts: number | null): string {
   return new Date(ts * 1000).toLocaleDateString();
 }
 
-/** The store Shelf hands installs to (Steam first, like the backend), or null if none can. */
+const INSTALL_ORDER: StoreId[] = ["steam", "gog", "epic", "ea", "ubisoft", "battlenet"];
+
+/** The store copies that can install a game, one per store, Steam first (like the backend). */
+export function installSources(game: Game): Source[] {
+  return INSTALL_ORDER.flatMap((store) => {
+    const s = game.sources.find((src) => src.store === store && !src.variant);
+    return s ? [s] : [];
+  });
+}
+
+/** The store Shelf hands installs to by default, or null if none can. */
 export function installStore(game: Game): StoreId | null {
-  for (const s of ["steam", "gog", "epic", "ea", "ubisoft", "battlenet"] as StoreId[]) {
-    if (game.sources.some((src) => src.store === s)) return s;
-  }
-  return null;
+  return installSources(game)[0]?.store ?? null;
 }
 
 /** Not installed, but a store can install it for us. */

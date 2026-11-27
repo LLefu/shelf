@@ -15,7 +15,7 @@ import { SignInBanner } from "./components/SignInBanner";
 import { Sidebar } from "./components/Sidebar";
 import { WindowControls } from "./components/WindowControls";
 import { ADDABLE_RE, targetFromFile, type LaunchTarget } from "./launchTarget";
-import { STORES, canInstall, installStore } from "./stores";
+import { STORES, canInstall, installSources } from "./stores";
 import type { Collection, Game, QuitState, RunningGame, SortKey, StoreStatus, View } from "./types";
 import catCurious from "./assets/brand/cat-curious.svg";
 import catPeek from "./assets/brand/cat-peek.svg";
@@ -242,9 +242,30 @@ export default function App() {
 
   // --- actions -------------------------------------------------------------
 
-  /** Plays the game, or hands installation to its store if it isn't installed. */
+  /** Hands installation to one store copy of a game. */
+  const installFrom = useCallback(
+    (game: Game, sourceId: number) => api.installGame(game.id, sourceId).catch(showError),
+    [showError],
+  );
+
+  /**
+   * Plays the game, or hands installation to its store if it isn't installed. When several stores
+   * can install it, a menu at (x, y), under the button that was clicked, asks which one.
+   */
   const launch = useCallback(
-    async (game: Game) => {
+    async (game: Game, x?: number, y?: number) => {
+      const options = game.installed ? [] : installSources(game);
+      if (options.length > 1) {
+        setMenu({
+          x: x ?? window.innerWidth / 2,
+          y: y ?? window.innerHeight / 2,
+          items: [
+            { type: "header", label: "Install via" },
+            ...options.map((s): MenuItem => ({ type: "item", label: STORES[s.store].name, onClick: () => installFrom(game, s.id) })),
+          ],
+        });
+        return;
+      }
       // The whole card is clickable, so ignore repeat clicks while a launch is starting or the game runs.
       const now = Date.now();
       if (runningRef.current.has(game.id) || now - (lastLaunch.current.get(game.id) ?? 0) < LAUNCH_COOLDOWN_MS) return;
@@ -258,7 +279,7 @@ export default function App() {
         showError(e);
       }
     },
-    [showError],
+    [showError, installFrom],
   );
 
   /**
@@ -343,7 +364,7 @@ export default function App() {
       const installedSources = game.sources.filter((s) => s.installed && !s.variant);
       const items: MenuItem[] =
         !game.installed && canInstall(game)
-          ? [{ type: "item", label: `Install via ${STORES[installStore(game)!].name}`, onClick: () => launch(game) }]
+          ? installSources(game).map((s): MenuItem => ({ type: "item", label: `Install via ${STORES[s.store].name}`, onClick: () => installFrom(game, s.id) }))
           : running.has(game.id)
             ? quitStates.get(game.id) === "stuck"
               ? [{ type: "item", label: "Force quit", danger: true, onClick: () => forceQuitGame(game) }]
@@ -378,7 +399,7 @@ export default function App() {
       setMenu({ x, y, items });
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [collections, running, quitStates, launch, quitGame, forceQuitGame, patch, toggleFavorite, showError],
+    [collections, running, quitStates, launch, installFrom, quitGame, forceQuitGame, patch, toggleFavorite, showError],
   );
 
   const openCollectionMenu = (c: Collection, x: number, y: number) =>

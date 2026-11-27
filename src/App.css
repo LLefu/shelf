@@ -1544,10 +1544,25 @@ select {
   );
 }
 
+/* Zero height and sticky: what's inside stays pinned to the top while the page scrolls. */
+.detail-back-bar {
+  position: sticky;
+  top: 0;
+  height: 0;
+  z-index: 10;
+}
+.detail-drag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 32px;
+}
 .detail-back {
   position: absolute;
   top: 16px;
   left: 24px;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.35);
   display: inline-flex;
   align-items: center;
   gap: 6px;

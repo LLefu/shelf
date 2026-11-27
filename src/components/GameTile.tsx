@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { STORES, canInstall, formatPlaytime, installStore } from "../stores";
+import { STORES, canInstall, formatPlaytime, installSources, installStore } from "../stores";
 import type { Game, QuitState } from "../types";
 import { AchievementRing } from "./AchievementRing";
 import { Cover } from "./Cover";
@@ -11,8 +11,8 @@ interface Props {
   running: boolean;
   /** Opens the game's page (clicking the card). */
   onOpen: (game: Game) => void;
-  /** Plays or installs right away (the round button on hover). */
-  onLaunch: (game: Game) => void;
+  /** Plays or installs right away (the round button on hover); (x, y) is where to ask which store. */
+  onLaunch: (game: Game, x?: number, y?: number) => void;
   onContextMenu: (game: Game, x: number, y: number) => void;
   onQuit: (game: Game) => void;
   onForceQuit: (game: Game) => void;
@@ -64,11 +64,12 @@ export const GameTile = memo(function GameTile({ game, running, onOpen, onLaunch
           <button
             className={`tile-play${game.installed ? "" : " install"}`}
             tabIndex={-1}
-            title={game.installed ? "Play" : `Install via ${STORES[installStore(game)!].name}`}
+            title={game.installed ? "Play" : installSources(game).length > 1 ? "Install…" : `Install via ${STORES[installStore(game)!].name}`}
             aria-label={game.installed ? `Play ${game.title}` : `Install ${game.title}`}
             onClick={(e) => {
               e.stopPropagation();
-              onLaunch(game);
+              const r = e.currentTarget.getBoundingClientRect();
+              onLaunch(game, r.left, r.bottom + 6);
             }}
           >
             <Icon name={game.installed ? "play" : "download"} size={22} />

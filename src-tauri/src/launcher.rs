@@ -85,16 +85,16 @@ pub fn launch(app: &AppHandle, game_id: i64, source_id: Option<i64>) -> Result<(
 }
 
 /// Hands installation off to the store's own client (or its download page when that isn't installed).
-/// Steam is preferred when a game is on several stores.
-pub fn install(app: &AppHandle, game_id: i64) -> Result<()> {
+/// `source_id` picks the store copy; without it Steam is preferred when a game is on several stores.
+pub fn install(app: &AppHandle, game_id: i64, source_id: Option<i64>) -> Result<()> {
     let state = app.state::<AppState>();
     let source: Option<(String, String, Option<String>)> = state
         .conn()
         .query_row(
             "SELECT store, store_game_id, launch_uri FROM game_source
-             WHERE game_id = ?1 AND variant = 0 AND store != 'manual'
+             WHERE game_id = ?1 AND variant = 0 AND store != 'manual' AND (?2 IS NULL OR id = ?2)
              ORDER BY CASE store WHEN 'steam' THEN 0 WHEN 'gog' THEN 1 WHEN 'epic' THEN 2 ELSE 3 END LIMIT 1",
-            [game_id],
+            params![game_id, source_id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?;
