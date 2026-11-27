@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { STORES, STORE_ORDER } from "../stores";
 import type { Collection, Game, QuitState, StoreId, View } from "../types";
-import catHead from "../assets/brand/cat-head.png";
+import catHead from "../assets/brand/cat-head.svg";
 import { Icon } from "./Icon";
 import { NowPlaying } from "./NowPlaying";
 import { StoreIcon } from "./StoreIcon";

@@ -15,8 +15,8 @@ import { Sidebar } from "./components/Sidebar";
 import { ADDABLE_RE, targetFromFile, type LaunchTarget } from "./launchTarget";
 import { STORES, canInstall, installStore } from "./stores";
 import type { Collection, Game, QuitState, RunningGame, SortKey, StoreStatus, View } from "./types";
-import catCurious from "./assets/brand/cat-curious.png";
-import catPeek from "./assets/brand/cat-peek.png";
+import catCurious from "./assets/brand/cat-curious.svg";
+import catPeek from "./assets/brand/cat-peek.svg";
 import "./App.css";
 
 const SORTS: { key: SortKey; label: string }[] = [

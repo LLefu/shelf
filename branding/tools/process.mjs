@@ -1,8 +1,8 @@
-// Turns the generated mascot art (../source, white backgrounds) into Shelf's icons and images.
+// Makes Shelf's app icon source and tray icons from the brand art.
 // Run with `npm run build` in this folder; then `npx tauri icon branding/app-icon.png` from the
 // repo root regenerates the app icons from the app-icon.png written here.
 import sharp from "sharp";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -146,30 +146,40 @@ async function saveSquare(img, box, file, px, pad) {
   console.log("wrote", file);
 }
 
-// Tray heads: sleeping (left) and awake (right).
-const heads = removeBackground(await load(src("tray icons.jpg")));
-const [sleepSeg, awakeSeg] = segments(heads);
-const sleep = bbox(heads, ...sleepSeg);
-const awake = bbox(heads, ...awakeSeg);
-for (const [name, box] of [["idle", sleep], ["playing", awake]]) {
-  await saveSquare(heads, box, `src-tauri/icons/tray-${name}.png`, 32, 0);
-  await saveSquare(heads, box, `src-tauri/icons/tray-${name}@2x.png`, 64, 0);
+
+/** Renders an SVG (Tommy's vector art in src/assets/brand) onto a transparent square. */
+async function svgSquare(file, out_, px, pad) {
+  const svg = join(root, file);
+  const { width, height } = await sharp(svg).metadata();
+  const inner = Math.round(px * (1 - 2 * pad));
+  const density = Math.min(2400, Math.ceil((72 * inner) / Math.min(width, height)) * 2);
+  const piece = await sharp(svg, { density })
+    .resize({ width: inner, height: inner, fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 }, kernel: "lanczos3" })
+    .png()
+    .toBuffer();
+  await sharp({ create: { width: px, height: px, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
+    .composite([{ input: piece, gravity: "center" }])
+    .png({ compressionLevel: 9 })
+    .toFile(out(out_));
+  console.log("wrote", out_, "from", file);
 }
-// App icon source (awake head) for `tauri icon`, and the sidebar logo.
-await saveSquare(heads, awake, "branding/app-icon.png", 1024, 0.04);
-await save(heads, awake, "src/assets/brand/cat-head.png", 128);
 
-// The main mascot on its shelf.
-const main = removeBackground(await load(src("Main mascot image.jpg")));
-await save(main, bbox(main), "src/assets/brand/mascot.png", 640);
-
-// Empty screens: the cat peeking over the shelf.
-const peek = removeBackground(await load(src("Mascot empty page.jpg")));
-await save(peek, bbox(peek), "src/assets/brand/cat-peek.png", 720);
-
-// The four poses, each on its own.
-const poses = removeBackground(await load(src("Mascot states.jpg")));
-const poseSegs = segments(poses, 20);
-if (poseSegs.length !== 4) throw new Error(`expected 4 poses, found ${poseSegs.length}`);
-const names = ["sleeping", "playing", "curious", "waving"];
-for (let i = 0; i < 4; i++) await save(poses, bbox(poses, ...poseSegs[i]), `src/assets/brand/cat-${names[i]}.png`, 360);
+// The app's own images are Tommy's SVGs in src/assets/brand, used as is. From them come the
+// app icon source for `tauri icon` and the tray icons: awake head while playing, sleeping
+// head otherwise.
+const AWAKE = "src/assets/brand/cat-head.svg";
+const SLEEPING = "src/assets/brand/cat-head-sleeping.svg";
+await svgSquare(AWAKE, "branding/app-icon.png", 1024, 0.04);
+await svgSquare(AWAKE, "src-tauri/icons/tray-playing.png", 32, 0);
+await svgSquare(AWAKE, "src-tauri/icons/tray-playing@2x.png", 64, 0);
+if (existsSync(join(root, SLEEPING))) {
+  await svgSquare(SLEEPING, "src-tauri/icons/tray-idle.png", 32, 0);
+  await svgSquare(SLEEPING, "src-tauri/icons/tray-idle@2x.png", 64, 0);
+} else {
+  // No vector sleeping head yet: cut it from the generated tray art (left of the two heads).
+  console.log(`no ${SLEEPING}; using the sleeping head from "tray icons.jpg"`);
+  const heads = removeBackground(await load(src("tray icons.jpg")));
+  const sleep = bbox(heads, ...segments(heads)[0]);
+  await saveSquare(heads, sleep, "src-tauri/icons/tray-idle.png", 32, 0);
+  await saveSquare(heads, sleep, "src-tauri/icons/tray-idle@2x.png", 64, 0);
+}
