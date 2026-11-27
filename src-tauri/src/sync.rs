@@ -26,34 +26,45 @@ pub async fn sync_all(app: &AppHandle) -> Result<SyncReport> {
 
     report.updated += library::sync_manual(&state.conn())?;
 
+    // Sign-in problems go to the library banner (they stay until fixed); other errors are reported.
+    let mut sign_in_problems = HashMap::new();
+    let mut fail = |store: &str, name: &str, e: Error, report: &mut SyncReport| {
+        if is_sign_in_problem(&e.0) {
+            sign_in_problems.insert(store.to_string(), e.0);
+        } else {
+            report.errors.push(format!("{name}: {e}"));
+        }
+    };
+
     match sync_steam(app).await {
         Ok((added, updated, err)) => {
             report.added += added;
             report.updated += updated;
             if let Some(e) = err {
-                report.errors.push(format!("Steam: {e}"));
+                fail("steam", "Steam", e, &mut report);
             }
         }
-        Err(e) => report.errors.push(format!("Steam: {e}")),
+        Err(e) => fail("steam", "Steam", e, &mut report),
     }
 
     // The other stores after Steam, so their copies of games you have on Steam merge into those cards.
     let others = [
-        ("Epic Games", sync_epic(&state).await),
-        ("GOG", sync_gog(&state).await),
-        ("EA", sync_ea(&state).await),
-        ("Ubisoft Connect", sync_ubisoft(&state).await),
-        ("Battle.net", sync_battlenet(&state).await),
+        ("epic", "Epic Games", sync_epic(&state).await),
+        ("gog", "GOG", sync_gog(&state).await),
+        ("ea", "EA", sync_ea(&state).await),
+        ("ubisoft", "Ubisoft Connect", sync_ubisoft(&state).await),
+        ("battlenet", "Battle.net", sync_battlenet(&state).await),
     ];
-    for (name, result) in others {
+    for (store, name, result) in others {
         match result {
             Ok((added, updated)) => {
                 report.added += added;
                 report.updated += updated;
             }
-            Err(e) => report.errors.push(format!("{name}: {e}")),
+            Err(e) => fail(store, name, e, &mut report),
         }
     }
+    *state.sign_in_problems() = sign_in_problems;
 
     // Cards split only by an edition label ("X" / "X: Definitive Edition") become one.
     report.updated += library::merge_edition_splits(&mut state.conn(), &state.covers_dir)?;
@@ -521,6 +532,13 @@ pub fn spawn_sync(app: AppHandle) {
         let _ = app.emit("sync-finished", errors);
         let _ = app.emit("library-updated", ());
     });
+}
+
+/// Whether a store error means its sign-in needs to be redone. Every store module words those as
+/// "sign in (again)" / "sign-in"; network hiccups and other failures don't.
+fn is_sign_in_problem(message: &str) -> bool {
+    let m = message.to_lowercase();
+    m.contains("sign in") || m.contains("sign-in") || m.contains("signing in")
 }
 
 /// Applies the shared title rules to a store's entries: drops non-games (demos, servers…) and

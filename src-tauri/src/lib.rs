@@ -28,6 +28,8 @@ pub struct AppState {
     running: Mutex<HashMap<i64, i64>>,
     /// Processes of each running game (pid, start time), published by the playtime watcher.
     game_processes: Mutex<HashMap<i64, Vec<(u32, u64)>>>,
+    /// Stores whose sign-in failed during the last sync (store id -> Shelf's message).
+    sign_in_problems: Mutex<HashMap<String, String>>,
     /// Shared HTTP client for store APIs and art downloads.
     http: reqwest::Client,
     /// Held while a library sync runs, so syncs never overlap.
@@ -53,6 +55,10 @@ impl AppState {
 
     pub fn game_processes(&self) -> MutexGuard<'_, HashMap<i64, Vec<(u32, u64)>>> {
         self.game_processes.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn sign_in_problems(&self) -> MutexGuard<'_, HashMap<String, String>> {
+        self.sign_in_problems.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Tells the playtime watcher about a process Shelf just started for a game.
@@ -81,6 +87,7 @@ pub fn run() {
                 covers_dir,
                 running: Mutex::new(HashMap::new()),
                 game_processes: Mutex::new(HashMap::new()),
+                sign_in_problems: Mutex::new(HashMap::new()),
                 http: reqwest::Client::builder()
                     .user_agent(concat!("Shelf/", env!("CARGO_PKG_VERSION")))
                     .connect_timeout(Duration::from_secs(10))
@@ -123,6 +130,7 @@ pub fn run() {
             commands::steam_sign_out,
             commands::quit_app,
             commands::get_store_accounts,
+            commands::get_store_status,
             commands::store_sign_in,
             commands::store_sign_out,
             commands::get_steam_settings,

@@ -259,7 +259,13 @@ pub async fn steam_login_code(app: AppHandle, client_id: String, steam_id: Strin
 /// Polled by the sign-in dialog. When done, the tokens are stored and that account is the one Shelf syncs.
 #[tauri::command]
 pub async fn steam_login_poll(app: AppHandle, client_id: String, request_id: String) -> Result<PollResult> {
-    steam_web::poll(&app.state::<AppState>().http, &client_id, &request_id).await
+    let state = app.state::<AppState>();
+    let result = steam_web::poll(&state.http, &client_id, &request_id).await?;
+    if matches!(result, PollResult::Done { .. }) {
+        state.sign_in_problems().remove("steam");
+        let _ = app.emit("accounts-changed", ());
+    }
+    Ok(result)
 }
 
 #[tauri::command]
@@ -325,6 +331,7 @@ pub async fn store_sign_in(app: AppHandle, store: String) -> Result<StoreAccount
         }
         _ => return Err("Unknown store".into()),
     }
+    state.sign_in_problems().remove(store.as_str());
     // Sync in the background and announce it, so a reloaded or closed page can't lose the result.
     let _ = app.emit("accounts-changed", ());
     crate::sync::spawn_sync(app.clone());
@@ -349,4 +356,36 @@ pub fn store_sign_out(state: State<AppState>, store: String) -> Result<StoreAcco
 #[tauri::command]
 pub fn quit_game(app: AppHandle, game_id: i64, force: bool) -> Result<()> {
     launcher::quit(&app, game_id, force)
+}
+
+/// One store's sign-in state, for the library banner.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoreStatus {
+    pub store: String,
+    pub signed_in: bool,
+    /// The last sync couldn't use the sign-in (expired or refused): it needs to be redone.
+    pub sign_in_problem: bool,
+}
+
+/// Sign-in state of every store Shelf can sign in to.
+#[tauri::command]
+pub fn get_store_status(state: State<AppState>) -> Result<Vec<StoreStatus>> {
+    let problems = state.sign_in_problems().clone();
+    let stores: [(&str, bool); 6] = [
+        ("steam", steam_web::is_signed_in()?),
+        ("epic", epic::is_signed_in()?),
+        ("gog", gog::is_signed_in()?),
+        ("ea", ea::is_signed_in()?),
+        ("ubisoft", ubisoft::is_signed_in()?),
+        ("battlenet", battlenet::is_signed_in()?),
+    ];
+    Ok(stores
+        .into_iter()
+        .map(|(store, signed_in)| StoreStatus {
+            store: store.into(),
+            signed_in,
+            sign_in_problem: signed_in && problems.contains_key(store),
+        })
+        .collect())
 }

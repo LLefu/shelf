@@ -10,10 +10,11 @@ import { Icon } from "./components/Icon";
 import { PromptDialog } from "./components/PromptDialog";
 import { CoverPicker } from "./components/CoverPicker";
 import { SettingsPage } from "./components/SettingsPage";
+import { SignInBanner } from "./components/SignInBanner";
 import { Sidebar } from "./components/Sidebar";
 import { ADDABLE_RE, targetFromFile, type LaunchTarget } from "./launchTarget";
 import { STORES, canInstall, installStore } from "./stores";
-import type { Collection, Game, QuitState, RunningGame, SortKey, SteamSettings, View } from "./types";
+import type { Collection, Game, QuitState, RunningGame, SortKey, StoreStatus, View } from "./types";
 import catCurious from "./assets/brand/cat-curious.png";
 import catPeek from "./assets/brand/cat-peek.png";
 import "./App.css";
@@ -47,7 +48,7 @@ export default function App() {
   const [renaming, setRenaming] = useState<Collection | null>(null);
   const [coverFor, setCoverFor] = useState<Game | null>(null);
   const [syncing, setSyncing] = useState(false);
-  const [steam, setSteam] = useState<SteamSettings | null>(null);
+  const [storeStatus, setStoreStatus] = useState<StoreStatus[]>([]);
   const syncChain = useRef<Promise<void>>(Promise.resolve());
   const pendingSyncs = useRef(0);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -74,7 +75,7 @@ export default function App() {
       try {
         const report = await api.syncLibrary();
         await refresh();
-        setSteam(await api.getSteamSettings());
+        setStoreStatus(await api.getStoreStatus());
         if (report.errors.length) setToast(report.errors.join("\n"));
       } catch (e) {
         showError(e);
@@ -86,6 +87,11 @@ export default function App() {
     return syncChain.current;
   }, [refresh, showError]);
 
+  // Back from Settings (signed in or out there): refresh the sign-in banner.
+  useEffect(() => {
+    if (view.kind !== "settings") api.getStoreStatus().then(setStoreStatus).catch(() => {});
+  }, [view.kind]);
+
   // Startup: show the saved library right away, then sync stores in the background.
   useEffect(() => {
     (async () => {
@@ -96,7 +102,7 @@ export default function App() {
         if (settings.tileSize) setTileSize(Number(settings.tileSize));
         await refresh();
         setRunning(new Map((await api.runningGames()).map((r) => [r.gameId, r.startedAt])));
-        setSteam(await api.getSteamSettings());
+        setStoreStatus(await api.getStoreStatus());
       } catch (e) {
         showError(e);
       } finally {
@@ -110,7 +116,10 @@ export default function App() {
       // Background syncs (e.g. after signing in to a store) report their problems here.
       listen<string[]>("sync-finished", (e) => {
         if (e.payload.length) setToast(e.payload.join("\n"));
+        api.getStoreStatus().then(setStoreStatus).catch(() => {});
       }),
+      // Signed in or out somewhere: the banner may change.
+      listen("accounts-changed", () => api.getStoreStatus().then(setStoreStatus).catch(() => {})),
       listen<RunningGame>("game-started", (e) => setRunning((r) => new Map(r).set(e.payload.gameId, e.payload.startedAt))),
       listen<number>("game-stopped", (e) => {
         setRunning((r) => {
@@ -470,17 +479,7 @@ export default function App() {
             </div>
           ) : (
             <>
-            {steam && !steam.signedIn && games.some((g) => g.sources.some((s) => s.store === "steam")) && (
-              <div className="banner">
-                <p>
-                  Only your <b>installed</b> Steam games are shown. Sign in to Steam to see every game you own, your family
-                  library, playtime and achievements.
-                </p>
-                <button className="btn primary small" onClick={() => setView({ kind: "settings" })}>
-                  Sign in to Steam
-                </button>
-              </div>
-            )}
+            <SignInBanner statuses={storeStatus} games={games} onSignIn={() => setView({ kind: "settings" })} />
             <div className="grid" style={{ "--tile": `${tileSize}px` } as React.CSSProperties}>
               {visibleGames.map((g) => (
                 <GameTile

@@ -134,3 +134,11 @@ export interface RunningGame {
 
 /** A quit in progress: asked to close ("closing"), or still running after a while ("stuck"). */
 export type QuitState = "closing" | "stuck";
+
+/** A store's sign-in state, for the library banner. */
+export interface StoreStatus {
+  store: StoreId;
+  signedIn: boolean;
+  /** The last sync couldn't use the sign-in (expired): it needs to be redone. */
+  signInProblem: boolean;
+}
