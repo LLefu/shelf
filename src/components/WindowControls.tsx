@@ -11,6 +11,18 @@ const GLYPH = { minimize: "", maximize: "", restore: "", close: "" }
 export function WindowControls() {
   const [maximized, setMaximized] = useState(false);
 
+  // Pressing a drag area hands the mouse to Windows to move the window, so the page never sees a
+  // normal click there and whatever had focus (a game card) would keep it. Drop focus ourselves.
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      if ((e.target as HTMLElement | null)?.closest?.("[data-tauri-drag-region]")) {
+        (document.activeElement as HTMLElement | null)?.blur?.();
+      }
+    };
+    document.addEventListener("mousedown", onDown, true);
+    return () => document.removeEventListener("mousedown", onDown, true);
+  }, []);
+
   useEffect(() => {
     const win = getCurrentWindow();
     const check = () => win.isMaximized().then(setMaximized).catch(() => {});
