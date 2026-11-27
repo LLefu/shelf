@@ -1,14 +1,16 @@
-//! Steam features that need a signed-in session instead of a Web API key: the family library
-//! and playtime for games borrowed through Steam Families.
+//! Steam features that need a signed-in session instead of a Web API key: owned games, the family
+//! library, playtime for borrowed games, achievements.
 //!
-//! Sign-in uses Steam's own authentication API (the one the Steam app and other clients use),
-//! all inside Shelf's UI: scan a QR code with the Steam mobile app, or enter username + password
-//! (encrypted with Steam's RSA key, sent only to Steam, never stored) plus a Steam Guard code.
-//! Steam hands back a long-lived refresh token (stored in Credential Manager) that Shelf uses to
-//! get short-lived access tokens for API calls.
+//! Shelf signs in the way the Steam website does, as a web browser: Steam's login service (QR code
+//! with the Steam mobile app, or username + password encrypted with Steam's RSA key and sent only
+//! to Steam, plus Steam Guard), all inside Shelf's UI. Then, like the website, it "finalizes" the
+//! login, which gives the website session cookies, and renews those the way the website does when
+//! its session runs out. Nothing pretends to be another Steam app. The long-lived refresh token and
+//! the session cookies are kept in Windows Credential Manager.
 
 use crate::error::{Error, Result};
 use crate::secrets;
+use crate::stores::web_session::{Cookies, BROWSER_UA};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -16,13 +18,16 @@ use std::collections::HashSet;
 
 const API: &str = "https://api.steampowered.com";
 const AUTH: &str = "https://api.steampowered.com/IAuthenticationService";
-/// EAuthTokenPlatformType: web browser tokens work for the store/family web APIs.
-/// Sign in as the Steam mobile app: since 2025 Steam only renews access tokens for mobile-app sign-ins
-/// (web-browser ones fail with AccessDenied once their first 24-hour token runs out).
-const PLATFORM_MOBILE: &str = "3";
-const MOBILE_USER_AGENT: &str = "okhttp/4.9.2";
-const MOBILE_COOKIE: &str = "mobileClient=android; mobileClientVersion=777777 3.10.3";
+/// EAuthTokenPlatformType::WebBrowser, like the Steam website's own login.
+const PLATFORM_WEB: &str = "2";
+const WEBSITE_ID: &str = "Community";
+/// What Steam shows for this sign-in in your device list.
 const DEVICE_NAME: &str = "Shelf";
+/// Where the website's login runs from.
+const COMMUNITY: &str = "https://steamcommunity.com";
+const LOGIN: &str = "https://login.steampowered.com/";
+const STORE: &str = "https://store.steampowered.com/";
+const EXPIRED: &str = "Your Steam sign-in expired. Sign in to Steam again in Settings.";
 
 // ---------- tokens ----------
 
@@ -41,12 +46,19 @@ pub fn token_steam_id(token: &str) -> Option<String> {
     jwt_claims(token)?.get("sub")?.as_str().map(str::to_string)
 }
 
+fn has_audience(token: &str, aud: &str) -> bool {
+    jwt_claims(token)
+        .and_then(|c| c.get("aud").and_then(Value::as_array).map(|a| a.iter().any(|v| v.as_str() == Some(aud))))
+        .unwrap_or(false)
+}
+
 pub fn is_signed_in() -> Result<bool> {
     Ok(secrets::get(secrets::STEAM_REFRESH_TOKEN)?.is_some())
 }
 
-/// A valid access token, renewed from the refresh token when needed. `None` when not signed in.
-pub async fn access_token(client: &reqwest::Client) -> Result<Option<String>> {
+/// A valid access token, renewed the way the Steam website renews its session. `None` when not
+/// signed in.
+pub async fn access_token(_client: &reqwest::Client) -> Result<Option<String>> {
     if let Some(t) = secrets::get(secrets::STEAM_WEB_TOKEN)? {
         if is_fresh(&t) {
             return Ok(Some(t));
@@ -54,47 +66,122 @@ pub async fn access_token(client: &reqwest::Client) -> Result<Option<String>> {
     }
     let Some(refresh) = secrets::get(secrets::STEAM_REFRESH_TOKEN)? else { return Ok(None) };
     if !is_fresh(&refresh) {
-        return Err("Your Steam sign-in expired. Sign in again in Settings.".into());
+        return Err(EXPIRED.into());
     }
-    // Sign-ins from before the switch to the mobile-app platform can't be renewed anymore.
-    let mobile = jwt_claims(&refresh)
-        .and_then(|c| c.get("aud").and_then(Value::as_array).map(|a| a.iter().any(|v| v.as_str() == Some("mobile"))))
-        .unwrap_or(false);
-    if !mobile {
-        return Err("Steam needs you to sign in once more (Shelf now signs in like the Steam app, so it stays signed in). Sign in again in Settings.".into());
+    // Sign-ins made the earlier (mobile-app) way aren't website sessions.
+    if has_audience(&refresh, "mobile") {
+        return Err("Sign in to Steam again in Settings (Shelf now signs in the way the Steam website does).".into());
     }
-    let steam_id = token_steam_id(&refresh).ok_or("Invalid Steam sign-in, sign in again in Settings")?;
-    let r: GenerateToken = post(client, "GenerateAccessTokenForApp", &[("refresh_token", &refresh), ("steamid", &steam_id)])
-        .await
-        .map_err(|_| Error("Couldn't renew your Steam sign-in. Sign in again in Settings.".into()))?;
-    let token = r.access_token.ok_or("Couldn't renew your Steam sign-in. Sign in again in Settings.")?;
+    let token = renew(&refresh).await?;
     secrets::set(secrets::STEAM_WEB_TOKEN, &token)?;
     Ok(Some(token))
 }
 
+/// A fresh access token for the stored website session: first the website's own renewal
+/// (`/jwt/refresh` with its long-lived cookie), else finalizing the login again with the refresh
+/// token, as the website does right after signing in.
+async fn renew(refresh: &str) -> Result<String> {
+    let steam_id = token_steam_id(refresh).ok_or(EXPIRED)?;
+    if let Some(mut cookies) = Cookies::load(secrets::STEAM_WEB_SESSION)? {
+        if let Ok(token) = renew_with_cookie(&mut cookies).await {
+            cookies.save(secrets::STEAM_WEB_SESSION)?;
+            return Ok(token);
+        }
+    }
+    finalize_login(refresh, &steam_id).await.map_err(|_| Error(EXPIRED.into()))
+}
+
+/// The website's renewal: login.steampowered.com/jwt/refresh with the long-lived steamRefresh
+/// cookie, following its redirects back to the store, which sets a new session cookie.
+async fn renew_with_cookie(cookies: &mut Cookies) -> Result<String> {
+    let before = cookies.0.get(STORE).cloned().unwrap_or_default();
+    let (client, jar) = cookies.client()?;
+    client
+        .get(format!("{LOGIN}jwt/refresh"))
+        .query(&[("redir", STORE)])
+        .header(reqwest::header::REFERER, STORE)
+        .send()
+        .await
+        .map_err(|e| Error(format!("Couldn't reach Steam: {e}")))?;
+    cookies.update_from(&jar);
+    let after = cookies.0.get(STORE).cloned().unwrap_or_default();
+    let token = session_token(&after).filter(|t| is_fresh(t) && after != before).ok_or(EXPIRED)?;
+    Ok(token)
+}
+
+/// Finalizes a login like the website does after signing in: Steam answers with "transfers" that
+/// set the session cookies on each Steam site. Stores the cookies (including the long-lived
+/// steamRefresh cookie used for renewal) and returns the store session's access token.
+async fn finalize_login(refresh: &str, steam_id: &str) -> Result<String> {
+    let mut cookies = Cookies(
+        [LOGIN, STORE, "https://steamcommunity.com/", "https://help.steampowered.com/"]
+            .iter()
+            .map(|u| (u.to_string(), String::new()))
+            .collect(),
+    );
+    let (client, jar) = cookies.client()?;
+    let session_id: String = (0..24).map(|_| format!("{:x}", rand::random::<u8>() % 16)).collect();
+    let form = reqwest::multipart::Form::new()
+        .text("nonce", refresh.to_string())
+        .text("sessionid", session_id)
+        .text("redir", format!("{COMMUNITY}/login/home/?goto="));
+    let resp: Value = client
+        .post(format!("{LOGIN}jwt/finalizelogin"))
+        .header(reqwest::header::ORIGIN, COMMUNITY)
+        .header(reqwest::header::REFERER, format!("{COMMUNITY}/"))
+        .multipart(form)
+        .send()
+        .await
+        .map_err(|e| Error(format!("Couldn't reach Steam: {e}")))?
+        .json()
+        .await
+        .map_err(|_| Error("Steam didn't finish the sign-in. Try again.".into()))?;
+    let transfers = resp.get("transfer_info").and_then(Value::as_array).ok_or("Steam didn't finish the sign-in. Try again.")?;
+    for t in transfers {
+        let Some(url) = t.get("url").and_then(Value::as_str) else { continue };
+        let mut form = reqwest::multipart::Form::new().text("steamID", steam_id.to_string());
+        for (k, v) in t.get("params").and_then(Value::as_object).into_iter().flatten() {
+            let v = v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string());
+            form = form.text(k.clone(), v);
+        }
+        // A failing site (help, community…) doesn't matter as long as the store session is set.
+        let _ = client.post(url).multipart(form).send().await;
+    }
+    cookies.update_from(&jar);
+    let token = cookies.0.get(STORE).and_then(|h| session_token(h)).filter(|t| is_fresh(t)).ok_or("Steam didn't finish the sign-in. Try again.")?;
+    cookies.0.retain(|_, h| !h.is_empty());
+    cookies.save(secrets::STEAM_WEB_SESSION)?;
+    Ok(token)
+}
+
+/// The access token inside a `steamLoginSecure` cookie ("<steamid>||<token>", URL-encoded).
+fn session_token(cookie_header: &str) -> Option<String> {
+    let value = cookie_header.split("; ").find_map(|c| c.strip_prefix("steamLoginSecure="))?;
+    let decoded = value.replace("%7C", "|").replace("%7c", "|");
+    decoded.split_once("||").map(|(_, t)| t.to_string()).filter(|t| !t.is_empty())
+}
+
 pub fn sign_out() -> Result<()> {
     secrets::delete(secrets::STEAM_WEB_TOKEN)?;
+    secrets::delete(secrets::STEAM_WEB_SESSION)?;
     secrets::delete(secrets::STEAM_REFRESH_TOKEN)
 }
 
 // ---------- sign-in ----------
 
 #[derive(Deserialize)]
-struct GenerateToken {
-    access_token: Option<String>,
-}
-
-#[derive(Deserialize)]
 struct Envelope<T> {
     response: T,
 }
 
-/// POSTs to an IAuthenticationService method. Steam reports failures in the `x-eresult` header.
+/// POSTs to an IAuthenticationService method from the website's login page. Steam reports
+/// failures in the `x-eresult` header.
 async fn post<T: serde::de::DeserializeOwned>(client: &reqwest::Client, method: &str, form: &[(&str, &str)]) -> Result<T> {
     let resp = client
         .post(format!("{AUTH}/{method}/v1/"))
-        .header(reqwest::header::USER_AGENT, MOBILE_USER_AGENT)
-        .header(reqwest::header::COOKIE, MOBILE_COOKIE)
+        .header(reqwest::header::USER_AGENT, BROWSER_UA)
+        .header(reqwest::header::ORIGIN, COMMUNITY)
+        .header(reqwest::header::REFERER, format!("{COMMUNITY}/"))
         .form(form)
         .send()
         .await
@@ -204,7 +291,7 @@ impl From<BeginResponse> for LoginSession {
 
 pub async fn begin_qr(client: &reqwest::Client) -> Result<LoginSession> {
     let r: BeginResponse =
-        post(client, "BeginAuthSessionViaQR", &[("device_friendly_name", DEVICE_NAME), ("platform_type", PLATFORM_MOBILE)]).await?;
+        post(client, "BeginAuthSessionViaQR", &[("device_friendly_name", DEVICE_NAME), ("platform_type", PLATFORM_WEB)]).await?;
     Ok(r.into())
 }
 
@@ -240,9 +327,9 @@ pub async fn begin_password(client: &reqwest::Client, account: &str, password: &
             ("encryption_timestamp", &timestamp),
             ("remember_login", "true"),
             ("persistence", "1"),
-            ("website_id", "Mobile"),
+            ("website_id", WEBSITE_ID),
             ("device_friendly_name", DEVICE_NAME),
-            ("platform_type", PLATFORM_MOBILE),
+            ("platform_type", PLATFORM_WEB),
         ],
     )
     .await?;
@@ -281,8 +368,6 @@ struct PollResponse {
     #[serde(default)]
     refresh_token: Option<String>,
     #[serde(default)]
-    access_token: Option<String>,
-    #[serde(default)]
     new_challenge_url: Option<String>,
     #[serde(default)]
     account_name: Option<String>,
@@ -302,11 +387,11 @@ pub async fn poll(client: &reqwest::Client, client_id: &str, request_id: &str) -
     match r.refresh_token {
         Some(refresh) => {
             let steam_id = token_steam_id(&refresh).ok_or("Steam sent an invalid sign-in token")?;
+            // Like the website right after logging in: finalize, which sets up the website
+            // session (and the cookie it renews itself with later).
+            let token = finalize_login(&refresh, &steam_id).await?;
             secrets::set(secrets::STEAM_REFRESH_TOKEN, &refresh)?;
-            match r.access_token {
-                Some(a) => secrets::set(secrets::STEAM_WEB_TOKEN, &a)?,
-                None => secrets::delete(secrets::STEAM_WEB_TOKEN)?,
-            }
+            secrets::set(secrets::STEAM_WEB_TOKEN, &token)?;
             Ok(PollResult::Done { steam_id, account_name: r.account_name })
         }
         None => Ok(PollResult::Pending { challenge_url: r.new_challenge_url }),
@@ -617,23 +702,51 @@ mod progress_live {
 
 #[cfg(test)]
 mod renew_live {
-    /// Why renewing fails (prints claims and Steam's error, never the tokens):
-    /// `cargo test steam_renew_live -- --ignored --nocapture`
+    use super::*;
+
+    /// Checks the website-style session once you've signed in: renews it both ways the website
+    /// does, and after each renewal checks the new session can load owned games, the family
+    /// library and achievements. Prints counts and expiry times, never tokens or cookies:
+    /// `cargo test steam_web_session_live -- --ignored --nocapture`
     #[test]
     #[ignore]
-    fn steam_renew_live() {
+    fn steam_web_session_live() {
         tauri::async_runtime::block_on(async {
-            let refresh = crate::secrets::get(crate::secrets::STEAM_REFRESH_TOKEN).unwrap().expect("not signed in");
-            let c = super::jwt_claims(&refresh).unwrap();
-            println!("refresh exp={:?} aud={:?} now={}", c.get("exp"), c.get("aud"), crate::db::now());
-            let id = super::token_steam_id(&refresh).unwrap();
-            let r: crate::error::Result<super::GenerateToken> = super::post(
-                &reqwest::Client::new(),
-                "GenerateAccessTokenForApp",
-                &[("refresh_token", &refresh), ("steamid", &id)],
-            )
-            .await;
-            println!("renew: {:?}", r.map(|t| t.access_token.is_some()));
+            let refresh = secrets::get(secrets::STEAM_REFRESH_TOKEN).unwrap().expect("not signed in");
+            let claims = jwt_claims(&refresh).unwrap();
+            println!("sign-in: aud={:?}, valid for {} more days", claims.get("aud"), (claims["exp"].as_i64().unwrap() - crate::db::now()) / 86400);
+            let id = token_steam_id(&refresh).unwrap();
+            let c = reqwest::Client::new();
+            let check = |label: &'static str, token: String| {
+                let (c, id) = (c.clone(), id.clone());
+                async move {
+                    let mins = (jwt_claims(&token).and_then(|c| c["exp"].as_i64()).unwrap_or(0) - crate::db::now()) / 60;
+                    let owned = crate::stores::steam::owned_games(&c, &token, &id).await.map(|g| g.len());
+                    let family = family_only_apps(&c, &token, &id).await.map(|f| f.map(|a| a.len()));
+                    let ach = achievements_progress(&c, &token, &id, &[620]).await.map(|p| p.len());
+                    println!("{label}: new session valid {mins} min; owned {owned:?}; family {family:?}; achievements {ach:?}");
+                }
+            };
+            for round in 1..=2 {
+                let mut cookies = Cookies::load(secrets::STEAM_WEB_SESSION).unwrap().expect("no website session");
+                match renew_with_cookie(&mut cookies).await {
+                    Ok(t) => {
+                        cookies.save(secrets::STEAM_WEB_SESSION).unwrap();
+                        check(if round == 1 { "website renewal #1" } else { "website renewal #2" }, t).await
+                    }
+                    Err(e) => println!("website renewal #{round}: FAILED ({e})"),
+                }
+            }
+            match finalize_login(&refresh, &id).await {
+                Ok(t) => check("finalize again", t).await,
+                Err(e) => println!("finalize again: FAILED ({e})"),
+            }
         });
+    }
+
+    #[test]
+    fn reads_the_session_cookie() {
+        assert_eq!(session_token("sessionid=x; steamLoginSecure=76561198000000000%7C%7Cey.abc.def").as_deref(), Some("ey.abc.def"));
+        assert_eq!(session_token("sessionid=x"), None);
     }
 }

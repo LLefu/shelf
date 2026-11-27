@@ -27,7 +27,7 @@ with proper poster art, playtime and achievements, and launches them through the
 
 | Store | Sign-in | Owned games | Installed | Launch | Playtime |
 |---|---|---|---|---|---|
-| Steam | In-app: QR code (Steam app) or password + Steam Guard, via Steam's auth API | `GetOwnedGames` + Steam Families library | `libraryfolders.vdf` + `appmanifest_*.acf` | `steam://rungameid/` | Steam |
+| Steam | In-app: QR code (Steam app) or password + Steam Guard, via Steam's auth API as a web browser; finalized and renewed like the Steam website (`jwt/finalizelogin`, `jwt/refresh`). Never poses as another Steam app. | `GetOwnedGames` + Steam Families library | `libraryfolders.vdf` + `appmanifest_*.acf` | `steam://rungameid/` | Steam |
 | Epic | Epic's login page in a Shelf window | Library service + catalog | Launcher manifests (`*.item`) | `com.epicgames.launcher://` | Epic |
 | GOG | GOG's login page in a Shelf window | `user/data/games` + public catalog | Registry (`GOG.com\Games`) | Runs the exe directly | Shelf's watcher |
 | Manual | — | User adds an `.exe` or shortcut (`.lnk`) | File exists | Runs the exe | Shelf's watcher |

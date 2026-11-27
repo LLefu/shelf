@@ -91,6 +91,8 @@ pub const SGDB_API_KEY: &str = "sgdb_api_key";
 /// Steam sign-in (family library): short-lived access token, and the long-lived refresh token.
 pub const STEAM_WEB_TOKEN: &str = "steam_web_token";
 pub const STEAM_REFRESH_TOKEN: &str = "steam_refresh_token";
+/// Steam website session cookies (JSON: url -> cookie header), renewed like the website renews them.
+pub const STEAM_WEB_SESSION: &str = "steam_web_session";
 pub const EPIC_ACCESS_TOKEN: &str = "epic_access_token";
 pub const EPIC_REFRESH_TOKEN: &str = "epic_refresh_token";
 pub const GOG_ACCESS_TOKEN: &str = "gog_access_token";
