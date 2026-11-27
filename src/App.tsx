@@ -331,6 +331,9 @@ export default function App() {
         { type: "item", label: "Change cover…", onClick: () => setCoverFor(game) },
         { type: "item", label: "Edit…", onClick: () => setDialog({ game }) },
       );
+      if (game.installed) {
+        items.push({ type: "item", label: "Open file location", onClick: () => api.openGameLocation(game.id).catch(showError) });
+      }
       if (collections.length) {
         items.push({ type: "separator" }, { type: "header", label: "Collections" });
         for (const c of collections) {

@@ -174,6 +174,11 @@ pub fn resolve_shortcut(path: String) -> Result<crate::shortcut::Shortcut> {
 }
 
 #[tauri::command]
+pub fn open_game_location(app: AppHandle, game_id: i64) -> Result<()> {
+    launcher::open_location(&app, game_id)
+}
+
+#[tauri::command]
 pub fn launch_game(app: AppHandle, game_id: i64, source_id: Option<i64>) -> Result<()> {
     launcher::launch(&app, game_id, source_id)
 }

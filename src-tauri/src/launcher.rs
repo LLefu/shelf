@@ -239,3 +239,171 @@ fn close_gracefully(pid: u32) {
     // Processes without windows refuse; that's fine, the windowed one is what matters.
     let _ = cmd.output();
 }
+
+/// Shows a game's executable in File Explorer. A shortcut is followed to the program it points
+/// at. While the game runs, its running exe is shown; store games otherwise get their main exe,
+/// picked from the install folder, or just the folder when none stands out.
+pub fn open_location(app: &AppHandle, game_id: i64) -> Result<()> {
+    let state = app.state::<AppState>();
+    let (exe_path, install_path, title) = state
+        .conn()
+        .query_row(
+            "SELECT s.exe_path, s.install_path, g.title
+             FROM game_source s JOIN game g ON g.id = s.game_id
+             WHERE s.game_id = ?1 AND s.variant = 0 AND s.installed = 1
+               AND (s.exe_path IS NOT NULL OR s.install_path IS NOT NULL)
+             ORDER BY (s.id = g.default_source_id) DESC, s.id
+             LIMIT 1",
+            params![game_id],
+            |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?)),
+        )
+        .optional()?
+        .ok_or("Shelf doesn't know where this game is installed")?;
+
+    let exe = exe_path.as_deref().and_then(follow_shortcut).filter(|p| p.is_file());
+    let folder = install_path
+        .map(std::path::PathBuf::from)
+        .or_else(|| exe_path.as_deref().and_then(|p| Path::new(p).parent().map(Path::to_path_buf)))
+        .filter(|d| d.is_dir());
+    let running = running_exe(app, game_id, folder.as_deref());
+
+    if let Some(path) = running.or(exe).or_else(|| folder.as_deref().and_then(|d| main_exe(d, &title))) {
+        app.opener().reveal_item_in_dir(path)?;
+    } else if let Some(dir) = folder {
+        app.opener().open_path(dir.to_string_lossy(), None::<&str>)?;
+    } else {
+        return Err("This game's folder doesn't exist anymore".into());
+    }
+    Ok(())
+}
+
+/// The program a `.lnk` shortcut points at; any other path is returned as is.
+fn follow_shortcut(path: &str) -> Option<std::path::PathBuf> {
+    if Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) {
+        crate::shortcut::resolve(path).ok().map(|s| s.target.into())
+    } else {
+        Some(path.into())
+    }
+}
+
+/// The exe of the game's running process, preferring one inside its install folder.
+fn running_exe(app: &AppHandle, game_id: i64, folder: Option<&Path>) -> Option<std::path::PathBuf> {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let procs = app.state::<AppState>().game_processes().get(&game_id).cloned()?;
+    let pids: Vec<Pid> = procs.iter().map(|&(pid, _)| Pid::from_u32(pid)).collect();
+    let mut sys = System::new().ok()?;
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&pids),
+        true,
+        ProcessRefreshKind::nothing().with_exe(UpdateKind::Always),
+    );
+    let exes: Vec<std::path::PathBuf> = procs
+        .iter()
+        .filter_map(|&(pid, start)| sys.process(Pid::from_u32(pid)).filter(|p| p.start_time() == start))
+        .filter_map(|p| p.exe().map(Path::to_path_buf))
+        .collect();
+    exes.iter()
+        .find(|e| folder.is_some_and(|f| e.starts_with(f)))
+        .or(exes.first())
+        .cloned()
+}
+
+/// Best guess at a game's main executable, within a few folders of the install folder: an exe
+/// named after the game wins, then the largest. Installers, redistributables, crash reporters and
+/// anti-cheat services are skipped.
+fn main_exe(dir: &Path, title: &str) -> Option<std::path::PathBuf> {
+    const SKIP_FILES: &[&str] = &[
+        "unins", "setup", "install", "redist", "crash", "report", "dxwebsetup", "eac", "easyanticheat",
+        "battleye", "beservice", "helper", "updater", "prereq", "dotnet", "vc_", "server",
+    ];
+    const SKIP_DIRS: &[&str] = &[
+        "_commonredist", "redist", "redistributables", "__installer", "directx", "support", "easyanticheat",
+        "battleye", "prereqs", "engine", "_redist", "dotnet", "vcredist",
+    ];
+    /// Words too common in titles to say an exe belongs to the game.
+    const GENERIC_WORDS: &[&str] = &["game", "games", "edition", "remastered", "definitive", "collection", "complete"];
+
+    fn walk(dir: &Path, depth: u32, found: &mut Vec<(String, u64, std::path::PathBuf)>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_dir() {
+                if depth < 3 && !SKIP_DIRS.contains(&name.as_str()) {
+                    walk(&path, depth + 1, found);
+                }
+            } else if name.ends_with(".exe") && !SKIP_FILES.iter().any(|s| name.contains(s)) {
+                found.push((name, meta.len(), path));
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(dir, 0, &mut found);
+
+    let title = title.to_lowercase();
+    let words: Vec<&str> = title
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() >= 4 && !GENERIC_WORDS.contains(w))
+        .collect();
+    let named_after_game = |name: &str| {
+        let stem: String = name.trim_end_matches(".exe").chars().filter(|c| c.is_alphanumeric()).collect();
+        words.iter().any(|w| stem.contains(w))
+    };
+    found
+        .into_iter()
+        .max_by_key(|(name, size, _)| (named_after_game(name), *size))
+        .map(|(_, _, p)| p)
+}
+
+#[cfg(test)]
+mod location_tests {
+    use super::main_exe;
+
+    /// Prints the exe Shelf would show for each installed store game in your library.
+    #[test]
+    #[ignore]
+    fn main_exe_for_my_games() {
+        let db = std::path::PathBuf::from(std::env::var("APPDATA").unwrap()).join(r"com.tommy.shelf\shelf.db");
+        let conn = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let mut stmt = conn
+            .prepare("SELECT g.title, s.store, s.install_path FROM game_source s JOIN game g ON g.id = s.game_id
+                      WHERE s.installed = 1 AND s.variant = 0 AND s.exe_path IS NULL AND s.install_path IS NOT NULL
+                      ORDER BY g.title")
+            .unwrap();
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))
+            .unwrap();
+        for (title, store, dir) in rows.flatten() {
+            let pick = main_exe(std::path::Path::new(&dir), &title);
+            let shown = pick.as_deref().map(|p| p.strip_prefix(&dir).unwrap_or(p).display().to_string());
+            println!("{title} [{store}] -> {}", shown.unwrap_or_else(|| "(folder)".into()));
+        }
+    }
+
+    #[test]
+    fn picks_the_game_exe_over_installers_and_tools() {
+        let dir = std::env::temp_dir().join(format!("shelf-main-exe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let write = |rel: &str, size: usize| {
+            let p = dir.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, vec![0u8; size]).unwrap();
+        };
+        write("Game.exe", 300);
+        write("unins000.exe", 900);
+        write("UnityCrashHandler64.exe", 900);
+        write("_CommonRedist/vcredist_x64.exe", 5000);
+        write("Data/readme.txt", 9000);
+        assert_eq!(main_exe(&dir, "Game"), Some(dir.join("Game.exe")));
+
+        write("Game/Binaries/Win64/Game-Win64-Shipping.exe", 2000);
+        assert_eq!(main_exe(&dir, "Game"), Some(dir.join("Game/Binaries/Win64/Game-Win64-Shipping.exe")));
+
+        // An exe named after the game beats a bigger tool next to it.
+        write("dl/bin/win64/vconsole2.exe", 8000);
+        write("dl/bin/win64/deadlock.exe", 1000);
+        assert_eq!(main_exe(&dir, "Deadlock"), Some(dir.join("dl/bin/win64/deadlock.exe")));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

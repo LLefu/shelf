@@ -115,6 +115,7 @@ pub fn run() {
             commands::allow_image_preview,
             commands::resolve_shortcut,
             commands::launch_game,
+            commands::open_game_location,
             commands::install_game,
             commands::get_sgdb_settings,
             commands::save_sgdb_key,
