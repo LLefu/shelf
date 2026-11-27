@@ -71,13 +71,27 @@ Right-click → Change cover… browses SteamGridDB or picks a local file.
 
 ## Planned
 
-- Game detail page (hero banner, description, screenshots, achievement list).
+- Achievement list on the game page (names, icons, unlock dates; needs the Steam sign-in).
 - Choosing a default store per merged game; manual merge/split of cards.
-- Installer / auto-update.
+
+## Releases
+
+- Public repo: github.com/LLefu/shelf. Every `v*` tag builds the Windows installer (NSIS,
+  per-user, no admin) in GitHub Actions and publishes a release with that version's
+  CHANGELOG.md section as its notes (`scripts/changelog.mjs` also checks the tag matches the
+  app's version).
+- In-app updates (`tauri-plugin-updater`) read `latest.json` from the latest release. Update files
+  are signed; the public key is in `tauri.conf.json`, the private key in `~/.tauri/shelf-updater.key`
+  and the repo secret `TAURI_SIGNING_PRIVATE_KEY`. Losing it means existing installs can't update.
+- Shelf checks 20 s after start and every 6 hours (not in dev builds), or from Settings → About.
+  It shows the changelog, won't restart while a game runs, and shows the changelog once more
+  after restarting into the new version.
+- To release: notes under Unreleased in CHANGELOG.md, `npm run release <version>`,
+  `git push --follow-tags`.
 
 ## Development
 
-Prerequisites: Node 20+, Rust (stable), WebView2 (preinstalled on Windows 11).
+Prerequisites: Node 22+, Rust (stable), WebView2 (preinstalled on Windows 11).
 
 ```sh
 npm install
