@@ -5,6 +5,8 @@ import catHead from "../assets/brand/cat-head.svg";
 import { Icon } from "./Icon";
 import { NowPlaying } from "./NowPlaying";
 import { StoreIcon } from "./StoreIcon";
+import { UpdateCard } from "./UpdateDialog";
+import type { Updater } from "../updater";
 
 interface Props {
   games: Game[];
@@ -20,6 +22,8 @@ interface Props {
   onQuit: (game: Game) => void;
   onForceQuit: (game: Game) => void;
   quitStates: Map<number, QuitState>;
+  updater: Updater;
+  onOpenUpdate: () => void;
 }
 
 export function Sidebar(props: Props) {
@@ -128,6 +132,8 @@ export function Sidebar(props: Props) {
         onForceQuit={props.onForceQuit}
         quitStates={props.quitStates}
       />
+
+      <UpdateCard updater={props.updater} onOpen={props.onOpenUpdate} />
 
       <div className="sidebar-footer">
         <button className={`nav-item${view.kind === "settings" ? " active" : ""}`} onClick={() => onView({ kind: "settings" })}>

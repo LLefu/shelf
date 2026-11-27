@@ -14,6 +14,8 @@ import { SettingsPage } from "./components/SettingsPage";
 import { SignInBanner } from "./components/SignInBanner";
 import { Sidebar } from "./components/Sidebar";
 import { WindowControls } from "./components/WindowControls";
+import { UpdateDialog, UpdatedDialog } from "./components/UpdateDialog";
+import { useUpdater } from "./updater";
 import { ADDABLE_RE, targetFromFile, type LaunchTarget } from "./launchTarget";
 import { STORES, canInstall, installSources } from "./stores";
 import type { Collection, Game, QuitState, RunningGame, SortKey, StoreStatus, View } from "./types";
@@ -40,6 +42,8 @@ export default function App() {
   const [running, setRunning] = useState<Map<number, number>>(new Map());
   const [loaded, setLoaded] = useState(false);
   const [view, setView] = useState<View>({ kind: "all" });
+  const updater = useUpdater();
+  const [updateOpen, setUpdateOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<SortKey>("lastPlayed");
   const [tileSize, setTileSize] = useState(180);
@@ -458,6 +462,8 @@ export default function App() {
         onQuit={quitGame}
         onForceQuit={forceQuitGame}
         quitStates={quitStates}
+        updater={updater}
+        onOpenUpdate={() => setUpdateOpen(true)}
       />
 
       {view.kind === "settings" ? (
@@ -468,7 +474,7 @@ export default function App() {
             </div>
           </header>
           <section className="grid-scroll">
-            <SettingsPage syncing={syncing} onSync={runSync} />
+            <SettingsPage syncing={syncing} onSync={runSync} updater={updater} onOpenUpdate={() => setUpdateOpen(true)} />
           </section>
         </main>
       ) : (
@@ -596,6 +602,8 @@ export default function App() {
       )}
 
       <WindowControls />
+      {updateOpen && <UpdateDialog updater={updater} gameRunning={running.size > 0} onClose={() => setUpdateOpen(false)} />}
+      <UpdatedDialog updater={updater} />
       {menu && <ContextMenu {...menu} onClose={closeMenu} />}
       {dialog && (
         <GameDialog game={dialog.game} initial={dialog.initial} missing={dialog.missing} onClose={() => setDialog(null)} onSaved={() => refresh().catch(showError)} />

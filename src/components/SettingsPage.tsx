@@ -6,13 +6,17 @@ import { Icon } from "./Icon";
 import { SteamLoginDialog } from "./SteamLoginDialog";
 import { StoreIcon } from "./StoreIcon";
 import type { AccountStore, SteamSettings } from "../types";
+import { RELEASES_URL, type Updater } from "../updater";
 
 interface Props {
   syncing: boolean;
   onSync: () => Promise<void>;
+  updater: Updater;
+  /** Opens the waiting update's changelog. */
+  onOpenUpdate: () => void;
 }
 
-export function SettingsPage({ syncing, onSync }: Props) {
+export function SettingsPage({ syncing, onSync, updater, onOpenUpdate }: Props) {
   const [steam, setSteam] = useState<SteamSettings | null>(null);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [signingIn, setSigningIn] = useState(false);
@@ -122,7 +126,40 @@ export function SettingsPage({ syncing, onSync }: Props) {
           </button>
         </div>
       </section>
+
+      <AboutCard updater={updater} onOpenUpdate={onOpenUpdate} />
     </div>
+  );
+}
+
+/** Version, update check and release notes. */
+function AboutCard({ updater, onOpenUpdate }: { updater: Updater; onOpenUpdate: () => void }) {
+  const s = updater.status;
+  return (
+    <section className="card">
+      <header className="card-head">
+        <div>
+          <h2>About Shelf</h2>
+          <p className="muted">{updater.version ? `Version ${updater.version}` : " "}</p>
+        </div>
+      </header>
+      <div className="row">
+        {s.kind === "available" || s.kind === "downloading" ? (
+          <button className="btn primary" onClick={onOpenUpdate}>
+            <Icon name="download" /> Shelf {s.update.version} is available
+          </button>
+        ) : (
+          <button className="btn" onClick={() => updater.checkNow(true)} disabled={s.kind === "checking"}>
+            {s.kind === "checking" ? "Checking…" : "Check for updates"}
+          </button>
+        )}
+        <button className="btn ghost" onClick={() => openUrl(RELEASES_URL)}>
+          All release notes
+        </button>
+      </div>
+      {s.kind === "upToDate" && <p className="ok">You have the latest version.</p>}
+      {s.kind === "error" && <p className="error">Couldn't check for updates: {s.message}</p>}
+    </section>
   );
 }
 

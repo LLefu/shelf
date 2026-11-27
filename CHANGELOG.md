@@ -1,0 +1,31 @@
+# Changelog
+
+What changed in each Shelf release, newest first. Each version's section becomes its GitHub
+release notes and the "What's new" Shelf shows before and after updating.
+
+Write new changes under **Unreleased**; `npm run release <version>` moves them into a version.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-11-27
+
+The first release: one library for every game you own.
+
+### Stores
+- Sign in to **Steam, Epic Games, GOG, EA app, Ubisoft Connect and Battle.net** and see every game you own in one place, plus games you add yourself (an .exe or a shortcut).
+- Games you own on several stores show up as **one card**, with playtime from every store added together.
+- Shows which games are installed, and installs the rest through their store. When a game is on more than one store, you pick which one.
+
+### Playing
+- **Play** from the card or the game's page; Shelf tracks every session itself, also for stores that don't share playtime.
+- A **Now playing** card with the session time, and **Quit** (or Force quit when a game hangs) from the card, the sidebar or the tray.
+- The tray icon wakes up while you play.
+
+### Your library
+- A **page for every game**: banner art, playtime, last played, achievements, your copies per store, the store's description, developer, release date, genres, Metacritic score, and your recent sessions.
+- Favorites, collections, sorting by recently or most played, and a search (Ctrl+F).
+- Change any cover, with SteamGridDB art if you add a key.
+- **Open file location** goes straight to the game's .exe.
+
+### Shelf itself
+- Updates itself: you'll see what's new and can update with one click.

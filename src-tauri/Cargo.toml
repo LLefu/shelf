@@ -33,6 +33,8 @@ base64 = "0.23.1"
 tauri-plugin-single-instance = "2.5.5"
 rsa = "0.9"
 rand = "0.8"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_Storage_FileSystem", "Win32_Security_Credentials"] }
