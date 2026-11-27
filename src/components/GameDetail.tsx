@@ -1,5 +1,5 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { STORES, canInstall, formatLastPlayed, formatPlaytime, installSources, installStore } from "../stores";
 import type { Game, GameDetails, GameSessions, QuitState } from "../types";
@@ -76,8 +76,19 @@ export function GameDetail(props: Props) {
     };
   }, [onBack]);
 
+  // The banner art sits behind the scroll area (so it also runs under the scrollbar) and is moved
+  // along with the scroll position.
+  const artRef = useRef<HTMLDivElement>(null);
+
   return (
-    <div className="detail-scroll">
+    <div className="detail">
+      <HeroArt game={game} details={details} artRef={artRef} />
+      <div
+        className="detail-scroll"
+        onScroll={(e) => {
+          if (artRef.current) artRef.current.style.transform = `translateY(${-e.currentTarget.scrollTop}px)`;
+        }}
+      >
       {/* Pinned to the top while scrolling. */}
       <div className="detail-back-bar">
         {/* The window's drag strip on this page (the title bar's height), behind the back button. */}
@@ -125,32 +136,28 @@ export function GameDetail(props: Props) {
           </aside>
         </div>
       </div>
+      </div>
     </div>
   );
 }
 
 // ---------- banner ----------
 
-function Hero({
+/** The banner image, behind the page. */
+function HeroArt({
   game,
   details,
-  actions,
+  artRef,
 }: {
   game: Game;
   details: GameDetails | null;
-  actions: React.ReactNode;
+  artRef: React.RefObject<HTMLDivElement | null>;
 }) {
   const [heroLoaded, setHeroLoaded] = useState(false);
-  const [logoFailed, setLogoFailed] = useState(false);
-  useEffect(() => {
-    setHeroLoaded(false);
-    setLogoFailed(false);
-  }, [game.id]);
-
+  useEffect(() => setHeroLoaded(false), [game.id]);
   const hero = details?.heroPath;
-  const logo = details?.logoPath && !logoFailed ? details.logoPath : null;
   return (
-    <header className="detail-hero">
+    <div className="detail-backdrop" ref={artRef}>
       {/* Without a banner, the cover blurred into a backdrop. */}
       {game.coverPath && !hero && (
         <img className="hero-art blurred" src={convertFileSrc(game.coverPath)} alt="" draggable={false} />
@@ -165,7 +172,17 @@ function Hero({
         />
       )}
       <div className="hero-fade" />
+    </div>
+  );
+}
 
+/** The banner's foreground: logo (or title) and the buttons. */
+function Hero({ game, details, actions }: { game: Game; details: GameDetails | null; actions: React.ReactNode }) {
+  const [logoFailed, setLogoFailed] = useState(false);
+  useEffect(() => setLogoFailed(false), [game.id]);
+  const logo = details?.logoPath && !logoFailed ? details.logoPath : null;
+  return (
+    <header className="detail-hero">
       <div className="hero-content">
         {logo ? (
           <img className="hero-logo" src={convertFileSrc(logo)} alt={game.title} draggable={false} onError={() => setLogoFailed(true)} />

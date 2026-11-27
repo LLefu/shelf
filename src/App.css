@@ -59,7 +59,9 @@ select {
 ::-webkit-scrollbar-thumb {
   background: #2a2e3a;
   border-radius: 6px;
-  border: 3px solid var(--bg);
+  /* Transparent edge: the thumb floats over whatever is behind it, with no strip of color. */
+  border: 3px solid transparent;
+  background-clip: padding-box;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
@@ -437,9 +439,13 @@ select {
   text-shadow: 0 0 6px rgb(0 0 0 / 0.9), 0 0 2px rgb(0 0 0 / 0.9);
   transition: background 0.1s, color 0.1s;
 }
+/* A see-through highlight like Windows' own, so it sits well on the toolbar and on banner art. */
 .window-controls button:hover {
-  background: var(--bg-hover);
+  background: rgb(255 255 255 / 0.1);
   color: var(--text);
+}
+.window-controls button:active {
+  background: rgb(255 255 255 / 0.06);
 }
 .window-controls button.close:hover {
   background: #c42b1c;
@@ -1506,11 +1512,34 @@ select {
   overflow-y: auto;
 }
 
-.detail-hero {
+.detail {
+  /* Banner height: shared by the art behind the page and the space it takes inside the page. */
+  --hero-height: clamp(300px, 46vh, 440px);
   position: relative;
-  height: clamp(300px, 46vh, 440px);
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.detail .detail-scroll {
+  position: relative;
+}
+/* The banner art lives behind the scroll area so it also runs under the scrollbar; the page moves
+   it along as it scrolls. */
+.detail-backdrop {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--hero-height);
   overflow: hidden;
   background: var(--bg-elev);
+  pointer-events: none;
+  will-change: transform;
+}
+.detail-hero {
+  position: relative;
+  height: var(--hero-height);
 }
 .hero-art {
   position: absolute;
