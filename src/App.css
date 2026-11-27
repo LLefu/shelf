@@ -12,6 +12,8 @@
   --danger: #ff6370;
   --ok: #3ddc84;
   --radius: 8px;
+  /* Width of the minimize/maximize/close buttons in the top-right corner. */
+  --caption-width: 138px;
 
   color-scheme: dark;
   font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
@@ -408,8 +410,38 @@ select {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 16px 28px;
+  /* Extra room on the right for the window controls in the corner. */
+  padding: 16px calc(28px + var(--caption-width)) 16px 28px;
   border-bottom: 1px solid var(--border);
+}
+
+/* ---------- custom title bar ---------- */
+
+.window-controls {
+  position: fixed;
+  top: 0;
+  right: 0;
+  z-index: 50;
+  display: flex;
+}
+.window-controls button {
+  width: 46px;
+  height: 32px;
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets";
+  font-size: 10px;
+  cursor: default;
+  transition: background 0.1s, color 0.1s;
+}
+.window-controls button:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.window-controls button.close:hover {
+  background: #c42b1c;
+  color: #fff;
 }
 
 .view-title {

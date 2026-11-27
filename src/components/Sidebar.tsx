@@ -55,8 +55,8 @@ export function Sidebar(props: Props) {
 
   return (
     <aside className="sidebar">
-      <div className="brand">
-        <img className="brand-mark" src={catHead} alt="" draggable={false} />
+      <div className="brand" data-tauri-drag-region>
+        <img className="brand-mark" src={catHead} alt="" draggable={false} data-tauri-drag-region />
         Shelf
       </div>
 

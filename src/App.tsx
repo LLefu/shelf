@@ -12,6 +12,7 @@ import { CoverPicker } from "./components/CoverPicker";
 import { SettingsPage } from "./components/SettingsPage";
 import { SignInBanner } from "./components/SignInBanner";
 import { Sidebar } from "./components/Sidebar";
+import { WindowControls } from "./components/WindowControls";
 import { ADDABLE_RE, targetFromFile, type LaunchTarget } from "./launchTarget";
 import { STORES, canInstall, installStore } from "./stores";
 import type { Collection, Game, QuitState, RunningGame, SortKey, StoreStatus, View } from "./types";
@@ -411,9 +412,9 @@ export default function App() {
 
       {view.kind === "settings" ? (
         <main className="main">
-          <header className="toolbar">
-            <div className="view-title">
-              <h1>Settings</h1>
+          <header className="toolbar" data-tauri-drag-region>
+            <div className="view-title" data-tauri-drag-region>
+              <h1 data-tauri-drag-region>Settings</h1>
             </div>
           </header>
           <section className="grid-scroll">
@@ -422,7 +423,7 @@ export default function App() {
         </main>
       ) : (
       <main className="main">
-        <header className="toolbar">
+        <header className="toolbar" data-tauri-drag-region>
           <div className="search">
             <Icon name="search" />
             <input
@@ -433,7 +434,7 @@ export default function App() {
               onKeyDown={(e) => e.key === "Escape" && (setSearch(""), e.currentTarget.blur())}
             />
           </div>
-          <div className="spacer" />
+          <div className="spacer" data-tauri-drag-region />
           <div className="segmented" role="group" aria-label="Which games to show">
             <button className={installedOnly ? "" : "on"} onClick={() => setInstalledOnly(false)}>
               All
@@ -524,6 +525,7 @@ export default function App() {
       </main>
       )}
 
+      <WindowControls />
       {menu && <ContextMenu {...menu} onClose={closeMenu} />}
       {dialog && (
         <GameDialog game={dialog.game} initial={dialog.initial} missing={dialog.missing} onClose={() => setDialog(null)} onSaved={() => refresh().catch(showError)} />
