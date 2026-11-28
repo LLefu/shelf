@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorMessage } from "./api";
 import { ContextMenu, type MenuItem } from "./components/ContextMenu";
 import { GameDetail } from "./components/GameDetail";
+import { HomePage } from "./components/HomePage";
 import { GameDialog } from "./components/GameDialog";
 import { GameTile } from "./components/GameTile";
 import { Icon } from "./components/Icon";
@@ -41,7 +42,7 @@ export default function App() {
   // Running games -> when their session started (unix seconds).
   const [running, setRunning] = useState<Map<number, number>>(new Map());
   const [loaded, setLoaded] = useState(false);
-  const [view, setView] = useState<View>({ kind: "all" });
+  const [view, setView] = useState<View>({ kind: "home" });
   const updater = useUpdater();
   const [updateOpen, setUpdateOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -169,8 +170,11 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
         e.preventDefault();
+        // Search lives in the library: from Home (or a game opened from Home) go to All games.
         const v = viewRef.current;
-        if (v.kind === "game") setView(v.from);
+        const list = v.kind === "game" ? v.from : v;
+        if (list.kind === "home") setView({ kind: "all" });
+        else if (v.kind === "game") setView(v.from);
         // After a possible switch back to the library, so the search box is on screen.
         setTimeout(() => {
           searchRef.current?.focus();
@@ -226,7 +230,8 @@ export default function App() {
   }, [games, listView, search, sort, installedOnly]);
 
   const viewTitle =
-    listView.kind === "all" ? "All games"
+    listView.kind === "home" ? "Home"
+    : listView.kind === "all" ? "All games"
     : listView.kind === "favorites" ? "Favorites"
     : listView.kind === "store" ? STORES[listView.store].name
     : listView.kind === "settings" ? "Settings"
@@ -475,6 +480,18 @@ export default function App() {
           </header>
           <section className="grid-scroll">
             <SettingsPage syncing={syncing} onSync={runSync} updater={updater} onOpenUpdate={() => setUpdateOpen(true)} />
+          </section>
+        </main>
+      ) : listView.kind === "home" ? (
+        // Stays mounted (hidden) behind a game's page, like the library.
+        <main className="main" style={view.kind === "game" ? { display: "none" } : undefined}>
+          <header className="toolbar" data-tauri-drag-region>
+            <div className="view-title" data-tauri-drag-region>
+              <h1 data-tauri-drag-region>Home</h1>
+            </div>
+          </header>
+          <section className="grid-scroll">
+            <HomePage games={games} running={running} onOpen={openGame} onLaunch={launch} />
           </section>
         </main>
       ) : (

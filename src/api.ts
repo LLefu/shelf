@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  ActivityData,
   Collection,
   Game,
   GameDetails,
@@ -58,6 +59,7 @@ export const api = {
   openGameLocation: (gameId: number) => invoke<void>("open_game_location", { gameId }),
   gameDetails: (gameId: number) => invoke<GameDetails>("game_details", { gameId }),
   gameSessions: (gameId: number) => invoke<GameSessions>("game_sessions", { gameId }),
+  activity: (since: number) => invoke<ActivityData>("activity", { since }),
   listCollections: () => invoke<Collection[]>("list_collections"),
   createCollection: (name: string) => invoke<Collection>("create_collection", { name }),
   renameCollection: (id: number, name: string) => invoke<void>("rename_collection", { id, name }),

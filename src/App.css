@@ -2150,3 +2150,323 @@ select {
     transform: translateX(340%);
   }
 }
+
+/* ---------- home ---------- */
+
+.home {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+  max-width: 1600px;
+}
+.home-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.home-title {
+  margin: 0;
+  font-size: 17px;
+}
+.home-filter-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.home-note {
+  margin-top: -6px !important;
+}
+.home-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.home-pair.wide-left {
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+}
+@media (max-width: 1100px) {
+  .home-pair,
+  .home-pair.wide-left {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.home-card {
+  gap: 4px;
+  padding: 18px;
+}
+.home-card-title {
+  margin: 0;
+  font-size: 15px;
+}
+.home-card > .muted.small:first-of-type {
+  margin-bottom: 12px;
+}
+.home-empty {
+  padding: 12px 0;
+}
+.home-activity {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  transition: opacity 0.15s;
+}
+/* Refetching keeps the last render, dimmed: no skeleton, no jump. */
+.home-activity.refreshing {
+  opacity: 0.6;
+}
+
+/* Continue playing: a row of cards, scrolling sideways when it's longer than the window. */
+.recent-row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 136px;
+  gap: 16px;
+  overflow-x: auto;
+  padding: 6px 2px 12px;
+  margin: -6px -2px 0;
+}
+
+/* Ranked horizontal bars: one hue, value at the bar's end. */
+.ranked {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ranked-row {
+  display: grid;
+  grid-template-columns: minmax(0, 38%) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  font-size: 13px;
+}
+button.ranked-row:hover {
+  background: var(--bg-hover);
+}
+.ranked-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text);
+}
+.ranked-label span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ranked-track {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ranked-bar {
+  height: 12px;
+  border-radius: 0 4px 4px 0;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+button.ranked-row:hover .ranked-bar {
+  background: var(--accent-hover);
+}
+.ranked-value {
+  color: var(--text-dim);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Activity columns. */
+.chart {
+  position: relative;
+  padding-top: 8px;
+}
+.chart-plot {
+  position: relative;
+  height: 190px;
+  margin-left: 38px;
+}
+.chart-grid {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1px solid var(--border);
+}
+.chart-grid:first-child {
+  border-top-color: #3a3f4d; /* the baseline, one step stronger */
+}
+.chart-grid span {
+  position: absolute;
+  right: calc(100% + 8px);
+  transform: translateY(-50%);
+  font-size: 11px;
+  color: var(--text-faint);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.chart-columns {
+  position: absolute;
+  inset: 0;
+  display: flex;
+}
+.chart-slot {
+  flex: 1;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  outline: none;
+  border-radius: 4px 4px 0 0;
+}
+.chart-slot.hover,
+.chart-slot:focus-visible {
+  background: rgb(255 255 255 / 0.04);
+}
+.chart-col {
+  width: min(24px, calc(100% - 2px));
+  border-radius: 4px 4px 0 0;
+  background: var(--accent);
+}
+.chart-slot.hover .chart-col {
+  background: var(--accent-hover);
+}
+.chart-ticks {
+  display: flex;
+  margin: 6px 0 0 38px;
+}
+.chart-ticks span {
+  flex: 1;
+  text-align: center;
+  font-size: 11px;
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+.chart-tip {
+  position: absolute;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 170px;
+  max-width: 260px;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elev);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
+  font-size: 12px;
+  pointer-events: none;
+  transform: translateX(12px);
+}
+.chart-tip[data-side="left"] {
+  transform: translateX(calc(-100% - 12px));
+}
+.chart-tip strong {
+  font-size: 15px;
+}
+.chart-tip-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 3px;
+}
+.chart-tip-key {
+  width: 10px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+.chart-tip-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-dim);
+}
+
+/* Meter list: a name, a bar (on a lighter track of the same hue) and a figure per row. */
+.meters {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.meter-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(80px, 140px) 56px;
+  align-items: center;
+  gap: 12px;
+  padding: 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  font-size: 13px;
+}
+.meter-row:hover {
+  background: var(--bg-hover);
+}
+.meter-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.meter-track {
+  height: 6px;
+  border-radius: 3px;
+  background: rgb(139 108 255 / 0.18);
+  overflow: hidden;
+}
+.meter-track span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+}
+.meter-figure {
+  text-align: right;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Backlog pick. */
+.pick {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+}
+.pick-cover {
+  position: relative;
+  width: 92px;
+  aspect-ratio: 2 / 3;
+  border-radius: 6px;
+  overflow: hidden;
+  flex-shrink: 0;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.35);
+}
+.pick-info {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.pick-info h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.pick-stores {
+  display: flex;
+  gap: 6px;
+  color: var(--text-dim);
+}
+.pick .row {
+  flex-wrap: wrap;
+}

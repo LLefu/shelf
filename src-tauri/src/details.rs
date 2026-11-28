@@ -218,6 +218,26 @@ pub struct Sessions {
     pub recent: Vec<Session>,
 }
 
+/// One tracked session of any game, for the home page's activity charts.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayedSession {
+    pub game_id: i64,
+    pub started_at: i64,
+    pub ended_at: i64,
+}
+
+/// Every session that was still going at or after `since` (unix seconds), oldest first, and when
+/// Shelf tracked its first session at all (so the page can say how far back its data goes).
+pub fn sessions_since(conn: &Connection, since: i64) -> Result<(Vec<PlayedSession>, Option<i64>)> {
+    let list = conn
+        .prepare("SELECT game_id, started_at, ended_at FROM play_session WHERE ended_at >= ?1 ORDER BY started_at")?
+        .query_map([since], |r| Ok(PlayedSession { game_id: r.get(0)?, started_at: r.get(1)?, ended_at: r.get(2)? }))?
+        .collect::<rusqlite::Result<_>>()?;
+    let first = conn.query_row("SELECT MIN(started_at) FROM play_session", [], |r| r.get(0))?;
+    Ok((list, first))
+}
+
 /// The sessions Shelf tracked for a game.
 pub fn sessions(conn: &Connection, game_id: i64, limit: i64) -> Result<Sessions> {
     let (count, total_seconds, first_played) = conn.query_row(
@@ -312,6 +332,17 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn sessions_since_includes_ones_still_going_at_the_start() {
+        let conn = db("since");
+        for (start, end) in [(100, 160), (500, 800), (300, 330)] {
+            conn.execute("INSERT INTO play_session (game_id, started_at, ended_at) VALUES (1, ?1, ?2)", [start, end]).unwrap();
+        }
+        let (list, first) = sessions_since(&conn, 320).unwrap();
+        assert_eq!(list.iter().map(|s| s.started_at).collect::<Vec<_>>(), [300, 500]);
+        assert_eq!(first, Some(100));
     }
 
     #[test]

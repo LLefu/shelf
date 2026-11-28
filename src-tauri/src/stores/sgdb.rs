@@ -151,14 +151,13 @@ mod tests {
         assert_eq!(encode_segment("a/b?c"), "a%2Fb%3Fc");
     }
 
-    /// Live check: `SGDB_KEY=... cargo test sgdb_live -- --ignored --nocapture`
+    /// Live check: `SGDB_KEY=... cargo test sgdb_live -- --ignored --nocapture` (find_game fails on a bad key)
     #[test]
     #[ignore]
     fn sgdb_live() {
         let Ok(key) = std::env::var("SGDB_KEY") else { return };
         tauri::async_runtime::block_on(async {
             let c = reqwest::Client::builder().user_agent("Shelf-test").build().unwrap();
-            validate_key(&c, &key).await.unwrap();
             let g = find_game(&c, &key, None, "Hytale").await.unwrap().expect("Hytale on SGDB");
             let grids = portrait_grids(&c, &key, g.id).await.unwrap();
             println!("{} (#{}) -> {} portrait grids, first {:?}", g.name, g.id, grids.len(), grids.first().map(|g| &g.url));

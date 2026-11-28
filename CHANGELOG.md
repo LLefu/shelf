@@ -8,6 +8,7 @@ Write new changes under **Unreleased**; `npm run release <version>` moves them i
 ## [Unreleased]
 
 ### Added
+- A **Home page**, where Shelf now opens: continue where you left off, your library at a glance, your most played games and playtime per store, your activity over 7 days to 12 months (time played per day, week or month, and what you played most), games you're close to finishing the achievements of, and a pick from your backlog.
 - **Start with Windows**, on by default: Shelf starts quietly in the tray when you log in, so playtime is tracked from the start. Turn it off in Settings → General.
 
 ### Changed

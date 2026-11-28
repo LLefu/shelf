@@ -41,12 +41,12 @@ export function Sidebar(props: Props) {
     (v.kind !== "store" || (view.kind === "store" && view.store === v.store)) &&
     (v.kind !== "collection" || (view.kind === "collection" && view.id === v.id));
 
-  const Item = ({ v, label, count, icon, store }: { v: View; label: string; count: number; icon?: string; store?: StoreId }) => (
+  const Item = ({ v, label, count, icon, store }: { v: View; label: string; count?: number; icon?: string; store?: StoreId }) => (
     <button className={`nav-item${is(v) ? " active" : ""}`} onClick={() => onView(v)}>
       {icon && <Icon name={icon} />}
       {store && <StoreIcon store={store} size={15} />}
       <span className="nav-label">{label}</span>
-      <span className="nav-count">{count}</span>
+      {count != null && <span className="nav-count">{count}</span>}
     </button>
   );
 
@@ -66,6 +66,7 @@ export function Sidebar(props: Props) {
 
       <nav>
         <div className="nav-section">Library</div>
+        <Item v={{ kind: "home" }} label="Home" icon="home" />
         <Item v={{ kind: "all" }} label="All games" count={visible.length} icon="grid" />
         <Item v={{ kind: "favorites" }} label="Favorites" count={visible.filter((g) => g.favorite).length} icon="star" />
 

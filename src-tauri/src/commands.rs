@@ -160,6 +160,21 @@ pub async fn game_details(app: AppHandle, game_id: i64) -> Result<crate::details
     crate::details::get(&app, game_id).await
 }
 
+/// Sessions of every game since `since` (unix seconds), for the home page.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivityData {
+    pub sessions: Vec<crate::details::PlayedSession>,
+    /// When Shelf tracked its very first session (unix seconds), if any.
+    pub tracking_since: Option<i64>,
+}
+
+#[tauri::command]
+pub fn activity(state: State<'_, AppState>, since: i64) -> Result<ActivityData> {
+    let (sessions, tracking_since) = crate::details::sessions_since(&state.conn(), since)?;
+    Ok(ActivityData { sessions, tracking_since })
+}
+
 /// The sessions Shelf tracked for a game: totals and the most recent ones.
 #[tauri::command]
 pub fn game_sessions(state: State<'_, AppState>, game_id: i64) -> Result<crate::details::Sessions> {

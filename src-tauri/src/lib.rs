@@ -154,6 +154,7 @@ pub fn run() {
             commands::open_game_location,
             commands::game_details,
             commands::game_sessions,
+            commands::activity,
             commands::install_game,
             commands::get_sgdb_settings,
             commands::sgdb_find_game,

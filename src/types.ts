@@ -57,6 +57,7 @@ export interface GamePatch {
 }
 
 export type View =
+  | { kind: "home" }
   | { kind: "all" }
   | { kind: "favorites" }
   | { kind: "store"; store: StoreId }
@@ -178,4 +179,18 @@ export interface GameSessions {
   firstPlayed: number | null;
   /** Newest first. */
   recent: PlaySession[];
+}
+
+/** One session Shelf tracked, of any game (unix seconds). */
+export interface PlayedSession {
+  gameId: number;
+  startedAt: number;
+  endedAt: number;
+}
+
+/** Sessions for the home page's activity section. */
+export interface ActivityData {
+  sessions: PlayedSession[];
+  /** When Shelf tracked its very first session, if ever. */
+  trackingSince: number | null;
 }
