@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorMessage } from "./api";
 import { ContextMenu, type MenuItem } from "./components/ContextMenu";
 import { GameDetail } from "./components/GameDetail";
-import { HomePage } from "./components/HomePage";
+import { HomePage, type LibraryTarget } from "./components/HomePage";
 import { GameDialog } from "./components/GameDialog";
 import { GameTile } from "./components/GameTile";
 import { Icon } from "./components/Icon";
@@ -19,7 +19,7 @@ import { UpdateDialog, UpdatedDialog } from "./components/UpdateDialog";
 import { useUpdater } from "./updater";
 import { ADDABLE_RE, targetFromFile, type LaunchTarget } from "./launchTarget";
 import { STORES, canInstall, installSources } from "./stores";
-import type { Collection, Game, QuitState, RunningGame, SortKey, StoreStatus, View, TagField } from "./types";
+import type { Collection, Game, QuitState, RunningGame, SortKey, StoreStatus, View, TagField, SmartView } from "./types";
 import catCurious from "./assets/brand/cat-curious.svg";
 import catPeek from "./assets/brand/cat-peek.svg";
 import "./App.css";
@@ -41,6 +41,7 @@ function tagValues(g: Game, field: TagField): string[] {
   return field === "genre" ? g.genres : field === "developer" ? g.developers : g.publishers;
 }
 const TAG_LABEL: Record<TagField, string> = { genre: "Genre", developer: "Developer", publisher: "Publisher" };
+const SMART_LABEL: Record<SmartView, string> = { "never-played": "Never played", achievements: "Achievement progress" };
 
 /** How many steps back Shelf remembers. */
 const HISTORY_LIMIT = 50;
@@ -302,6 +303,8 @@ export default function App() {
       if (listView.kind === "store" && !g.sources.some((s) => s.store === listView.store && !s.variant)) return false;
       if (listView.kind === "collection" && !g.collectionIds.includes(listView.id)) return false;
       if (listView.kind === "tag" && !tagValues(g, listView.field).includes(listView.value)) return false;
+      if (listView.kind === "smart" && listView.id === "never-played" && (g.playtimeMinutes > 0 || g.lastPlayed)) return false;
+      if (listView.kind === "smart" && listView.id === "achievements" && !(g.achievements && g.achievements.total > 0)) return false;
       return !q || g.title.toLowerCase().includes(q);
     });
     const byTitle = (a: Game, b: Game) => a.sortTitle.localeCompare(b.sortTitle, undefined, { numeric: true });
@@ -310,6 +313,11 @@ export default function App() {
       playtime: (a, b) => b.playtimeMinutes - a.playtimeMinutes || byTitle(a, b),
 
     };
+    // Achievement progress has its own order: closest to 100% first.
+    if (listView.kind === "smart" && listView.id === "achievements") {
+      const ratio = (g: Game) => g.achievements!.unlocked / g.achievements!.total;
+      return list.sort((a, b) => ratio(b) - ratio(a) || byTitle(a, b));
+    }
     return list.sort(cmp[sort]);
   }, [games, listView, search, sort, installedOnly]);
 
@@ -321,7 +329,20 @@ export default function App() {
     : listView.kind === "settings" ? "Settings"
     : listView.kind === "collection" ? (collections.find((c) => c.id === listView.id)?.name ?? "")
     : listView.kind === "tag" ? listView.value
+    : listView.kind === "smart" ? SMART_LABEL[listView.id]
     : "";
+
+  /** Home's library tiles: all games, most played first, or a built-in selection. */
+  const openLibrary = useCallback((target: LibraryTarget) => {
+    if (target === "never-played" || target === "achievements") {
+      setInstalledOnly(false);
+      setView({ kind: "smart", id: target });
+      return;
+    }
+    if (target === "most-played") setSort("playtime");
+    setInstalledOnly(false);
+    setView({ kind: "all" });
+  }, []);
 
   /** Opens a game's page; "back" returns to the library view it was opened from. */
   const openGame = useCallback(
@@ -586,13 +607,22 @@ export default function App() {
             </div>
           </header>
           <section className="grid-scroll">
-            <HomePage games={games} running={running} onOpen={openGame} onLaunch={launch} onViewLibrary={() => setView({ kind: "all" })} />
+            <HomePage games={games} running={running} onOpen={openGame} onLaunch={launch} onLibrary={openLibrary} />
           </section>
         </main>
       ) : (
       // Stays mounted (hidden) behind a game's page, so going back keeps the scroll position.
       <main className="main" style={view.kind === "game" ? { display: "none" } : undefined}>
         <header className="toolbar" data-tauri-drag-region>
+          {listView.kind === "smart" && (
+            <div className="view-chip">
+              <span className="muted">Showing</span>
+              <strong>{SMART_LABEL[listView.id]}</strong>
+              <button className="icon-btn" title="Show all games" onClick={() => setView({ kind: "all" })}>
+                <Icon name="close" size={13} />
+              </button>
+            </div>
+          )}
           {listView.kind === "tag" && (
             // What the library is filtered to; ✕ goes back to All games.
             <div className="view-chip">

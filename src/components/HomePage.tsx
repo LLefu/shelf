@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { api } from "../api";
 import { formatLastPlayed, formatPlaytime } from "../stores";
 import { mockActivity } from "../mockActivity";
-import type { ActivityData, Game } from "../types";
+import type { ActivityData, Game, PlayedSession } from "../types";
 import { Cover } from "./Cover";
 import { Icon } from "./Icon";
 import { StoreIcon } from "./StoreIcon";
@@ -14,9 +14,12 @@ interface Props {
   onOpen: (game: Game) => void;
   /** Plays or installs; (x, y) is where to ask which store when several can install it. */
   onLaunch: (game: Game, x?: number, y?: number) => void;
-  /** Goes to the full library (All games). */
-  onViewLibrary: () => void;
+  /** Opens the library: all of it, sorted by most played, or one of the built-in selections. */
+  onLibrary: (target: LibraryTarget) => void;
 }
+
+/** Where Home's library tiles go. */
+export type LibraryTarget = "all" | "most-played" | "never-played" | "achievements";
 
 /**
  * The home page: what you played last, this week and what's new, your library at a glance, most
@@ -36,7 +39,7 @@ function readMockFlag(): boolean {
 /** Loads sessions since a time (unix seconds): Shelf's own, or mock ones in dev. */
 type LoadActivity = (since: number) => Promise<ActivityData>;
 
-export function HomePage({ games, running, onOpen, onLaunch, onViewLibrary }: Props) {
+export function HomePage({ games, running, onOpen, onLaunch, onLibrary }: Props) {
   const [mock, setMock] = useState(readMockFlag);
   const load: LoadActivity = useCallback(
     (since: number) => (mock ? Promise.resolve(mockActivity(games, since)) : api.activity(since)),
@@ -65,7 +68,7 @@ export function HomePage({ games, running, onOpen, onLaunch, onViewLibrary }: Pr
         <ThisWeek games={games} running={running} onOpen={onOpen} load={load} />
         <NewInLibrary games={games} onOpen={onOpen} />
       </div>
-      <LibraryStats games={games} onViewLibrary={onViewLibrary} />
+      <LibraryStats games={games} onLibrary={onLibrary} />
       <div className="home-pair">
         <MostPlayed games={games} onOpen={onOpen} />
         <AlmostDone games={games} onOpen={onOpen} />
@@ -77,7 +80,7 @@ export function HomePage({ games, running, onOpen, onLaunch, onViewLibrary }: Pr
 
 // ---------- continue playing ----------
 
-function ContinuePlaying({ games, running, onOpen, onLaunch }: Omit<Props, "onViewLibrary">) {
+function ContinuePlaying({ games, running, onOpen, onLaunch }: Omit<Props, "onLibrary">) {
   const recent = useMemo(
     () =>
       games
@@ -133,7 +136,7 @@ function ContinuePlaying({ games, running, onOpen, onLaunch }: Omit<Props, "onVi
 
 // ---------- library at a glance ----------
 
-function LibraryStats({ games, onViewLibrary }: { games: Game[]; onViewLibrary: () => void }) {
+function LibraryStats({ games, onLibrary }: { games: Game[]; onLibrary: (t: LibraryTarget) => void }) {
   const s = useMemo(() => {
     const minutes = games.reduce((sum, g) => sum + g.playtimeMinutes, 0);
     const installed = games.filter((g) => g.installed).length;
@@ -148,13 +151,37 @@ function LibraryStats({ games, onViewLibrary }: { games: Game[]; onViewLibrary: 
     <section className="home-section">
       <h2 className="home-title">Your library</h2>
       <div className="detail-stats">
-        <Tile label="Total playtime" value={formatHours(s.minutes * 60)} sub="all stores together" />
-        <Tile label="Games" value={games.length.toLocaleString()} sub={`${s.installed} installed`} />
-        <Tile label="Never played" value={s.never.toLocaleString()} sub={`${pct}% of your library`} />
+        <Tile
+          label="Total playtime"
+          value={formatHours(s.minutes * 60)}
+          sub="all stores together"
+          onClick={() => onLibrary("most-played")}
+          hint="Your library, most played first"
+        />
+        <Tile
+          label="Games"
+          value={games.length.toLocaleString()}
+          sub={`${s.installed} installed`}
+          onClick={() => onLibrary("all")}
+          hint="All your games"
+        />
+        <Tile
+          label="Never played"
+          value={s.never.toLocaleString()}
+          sub={`${pct}% of your library`}
+          onClick={() => onLibrary("never-played")}
+          hint="The games you haven't played yet"
+        />
         {s.withAch > 0 && (
-          <Tile label="Achievements" value={s.unlocked.toLocaleString()} sub={`${s.perfect} ${s.perfect === 1 ? "game" : "games"} at 100%`} />
+          <Tile
+            label="Achievements"
+            value={s.unlocked.toLocaleString()}
+            sub={`${s.perfect} ${s.perfect === 1 ? "game" : "games"} at 100%`}
+            onClick={() => onLibrary("achievements")}
+            hint="Your games with achievements, closest to 100% first"
+          />
         )}
-        <button className="stat library-cta" onClick={onViewLibrary}>
+        <button className="stat library-cta" onClick={() => onLibrary("all")}>
           <span className="library-cta-text">
             <span className="library-cta-title">View library</span>
             <span className="library-cta-sub">All {games.length.toLocaleString()} games</span>
@@ -166,13 +193,24 @@ function LibraryStats({ games, onViewLibrary }: { games: Game[]; onViewLibrary: 
   );
 }
 
-function Tile({ label, value, sub }: { label: string; value: string; sub?: string }) {
-  return (
-    <div className="stat">
-      <div className="stat-label">{label}</div>
+/** A stat tile; with `onClick` it's a button that opens what the number is about. */
+function Tile({ label, value, sub, onClick, hint }: { label: string; value: string; sub?: string; onClick?: () => void; hint?: string }) {
+  const body = (
+    <>
+      <div className="stat-label">
+        {label}
+        {onClick && <Icon name="arrow" size={12} />}
+      </div>
       <div className="stat-value">{value}</div>
       {sub && <div className="stat-sub">{sub}</div>}
-    </div>
+    </>
+  );
+  return onClick ? (
+    <button className="stat clickable" onClick={onClick} title={hint}>
+      {body}
+    </button>
+  ) : (
+    <div className="stat">{body}</div>
   );
 }
 
@@ -404,15 +442,15 @@ function Activity({
         <section className="card home-card">
           <h2 className="home-card-title">Time played</h2>
           <p className="muted small">
-            Per {period === "90d" ? "week" : period === "12m" ? "month" : "day"}
+            Per {period === "90d" ? "week" : period === "12m" ? "month" : "day"} · click a column for its sessions
           </p>
-          <ActivityChart buckets={stats.filled} byId={byId} />
+          <ActivityChart key={period} buckets={stats.filled} byId={byId} sessions={data?.sessions ?? []} onOpen={onOpen} />
         </section>
         <div className="home-pair wide-left">
           <section className="card home-card">
             <h2 className="home-card-title">When you play</h2>
-            <p className="muted small">Time played per weekday and hour of the day</p>
-            <Heatmap heat={stats.heat} />
+            <p className="muted small">Time played per weekday and hour of the day · click a cell for its sessions</p>
+            <Heatmap key={period} heat={stats.heat} byId={byId} sessions={(data?.sessions ?? []).filter((s) => s.endedAt > since)} since={since} onOpen={onOpen} />
           </section>
           <section className="card home-card">
             <h2 className="home-card-title">Most played in this period</h2>
@@ -519,8 +557,20 @@ function gameRows(perGame: Map<number, number>, byId: Map<number, Game>, colorOf
 
 // ---------- activity columns ----------
 
-function ActivityChart({ buckets, byId }: { buckets: Bucket[]; byId: Map<number, Game> }) {
+function ActivityChart({
+  buckets,
+  byId,
+  sessions,
+  onOpen,
+}: {
+  buckets: Bucket[];
+  byId: Map<number, Game>;
+  sessions: PlayedSession[];
+  onOpen: (g: Game) => void;
+}) {
   const [hover, setHover] = useState<number | null>(null);
+  /** The column whose sessions are listed below the chart. */
+  const [selected, setSelected] = useState<number | null>(null);
   const [tip, setTip] = useState<TipData | null>(null);
   const maxSeconds = Math.max(...buckets.map((b) => b.seconds), 0);
   const ticks = niceTicks(maxSeconds / 3600);
@@ -553,7 +603,9 @@ function ActivityChart({ buckets, byId }: { buckets: Bucket[]; byId: Map<number,
           {buckets.map((b, i) => (
             <div
               key={b.start.getTime()}
-              className={`chart-slot${hover === i ? " hover" : ""}`}
+              className={`chart-slot${hover === i ? " hover" : ""}${selected === i ? " selected" : ""}`}
+              onClick={() => setSelected(selected === i ? null : i)}
+              onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), setSelected(selected === i ? null : i))}
               tabIndex={0}
               aria-label={`${b.name}: ${b.seconds ? formatHours(b.seconds) : "nothing played"}`}
               onPointerEnter={(e) => show(i, e.currentTarget)}
@@ -571,6 +623,75 @@ function ActivityChart({ buckets, byId }: { buckets: Bucket[]; byId: Map<number,
         ))}
       </div>
       <HoverTip tip={tip} onClear={hide} />
+      {selected != null && (
+        <SessionList
+          title={buckets[selected].name}
+          sessions={sessions.filter(
+            (s) => s.endedAt > buckets[selected].start.getTime() / 1000 && s.startedAt < buckets[selected].end.getTime() / 1000,
+          )}
+          byId={byId}
+          onOpen={onOpen}
+          onClose={() => setSelected(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * The sessions behind a clicked column or cell, newest first: cover, game (opens its page), when,
+ * and how long.
+ */
+function SessionList({
+  title,
+  sessions,
+  byId,
+  onOpen,
+  onClose,
+}: {
+  title: string;
+  sessions: PlayedSession[];
+  byId: Map<number, Game>;
+  onOpen: (g: Game) => void;
+  onClose: () => void;
+}) {
+  const list = [...sessions].sort((a, b) => b.startedAt - a.startedAt);
+  const shown = list.slice(0, 50);
+  const time = (t: number) => new Date(t * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  const day = (t: number) => new Date(t * 1000).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+  return (
+    <div className="session-list">
+      <div className="session-list-head">
+        <strong>{title}</strong>
+        <span className="muted small">
+          {list.length} {list.length === 1 ? "session" : "sessions"}
+        </span>
+        <button className="icon-btn" title="Close" onClick={onClose}>
+          <Icon name="close" size={13} />
+        </button>
+      </div>
+      {list.length === 0 ? (
+        <p className="muted small">Nothing played here.</p>
+      ) : (
+        <div className="session-rows">
+          {shown.map((s) => {
+            const g = byId.get(s.gameId);
+            return (
+              <button key={`${s.gameId}-${s.startedAt}`} className="session-row" onClick={() => g && onOpen(g)} disabled={!g}>
+                <span className="new-cover">
+                  <Cover path={g?.coverPath ?? null} title={g?.title ?? "?"} />
+                </span>
+                <span className="session-row-game">{g?.title ?? "Removed game"}</span>
+                <span className="session-row-when">
+                  {day(s.startedAt)} · {time(s.startedAt)}–{time(s.endedAt)}
+                </span>
+                <span className="session-row-length">{formatHours(s.endedAt - s.startedAt)}</span>
+              </button>
+            );
+          })}
+          {list.length > shown.length && <p className="muted small">And {list.length - shown.length} more.</p>}
+        </div>
+      )}
     </div>
   );
 }
@@ -592,8 +713,31 @@ const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Satur
 const HEAT_STEPS = [0.22, 0.42, 0.62, 0.82, 1];
 
 /** Weekday × hour grid; each cell's ink steps up with the time played in that hour. */
-function Heatmap({ heat }: { heat: number[][] }) {
+function Heatmap({
+  heat,
+  byId,
+  sessions,
+  since,
+  onOpen,
+}: {
+  heat: number[][];
+  byId: Map<number, Game>;
+  sessions: PlayedSession[];
+  since: number;
+  onOpen: (g: Game) => void;
+}) {
   const [hover, setHover] = useState<{ day: number; hour: number } | null>(null);
+  const [selected, setSelected] = useState<{ day: number; hour: number } | null>(null);
+  /** Sessions that were going at some point during the selected weekday and hour. */
+  const inSlot = (slot: { day: number; hour: number }) =>
+    sessions.filter((s) => {
+      for (let t = Math.max(s.startedAt, since); t < s.endedAt; ) {
+        const d = new Date(t * 1000);
+        if ((d.getDay() + 6) % 7 === slot.day && d.getHours() === slot.hour) return true;
+        t = new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours() + 1).getTime() / 1000;
+      }
+      return false;
+    });
   const [tip, setTip] = useState<TipData | null>(null);
   const hide = useCallback(() => {
     setHover(null);
@@ -614,7 +758,8 @@ function Heatmap({ heat }: { heat: number[][] }) {
               return (
                 <span
                   key={hour}
-                  className={`heat-cell${hover?.day === day && hover.hour === hour ? " hover" : ""}`}
+                  className={`heat-cell${hover?.day === day && hover.hour === hour ? " hover" : ""}${selected?.day === day && selected.hour === hour ? " selected" : ""}`}
+                  onClick={() => setSelected(selected?.day === day && selected.hour === hour ? null : { day, hour })}
                   style={i >= 0 ? { background: `rgb(139 108 255 / ${HEAT_STEPS[i]})` } : undefined}
                   aria-label={`${WEEKDAYS[day]}, ${hourName(hour)}: ${seconds ? formatHours(seconds) : "nothing"}`}
                   onPointerEnter={(e) => {
@@ -648,6 +793,15 @@ function Heatmap({ heat }: { heat: number[][] }) {
         </span>
       </div>
       <HoverTip tip={tip} onClear={hide} />
+      {selected && (
+        <SessionList
+          title={`${WEEKDAYS[selected.day]}s, ${hourName(selected.hour)}`}
+          sessions={inSlot(selected)}
+          byId={byId}
+          onOpen={onOpen}
+          onClose={() => setSelected(null)}
+        />
+      )}
     </div>
   );
 }

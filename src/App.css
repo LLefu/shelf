@@ -2914,3 +2914,73 @@ button.ranked-row:hover {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* Clicking a column or heatmap cell selects it and lists its sessions below. */
+.chart-slot,
+.heat-cell {
+  cursor: pointer;
+}
+.chart-slot.selected {
+  background: rgb(139 108 255 / 0.1);
+}
+.chart-slot.selected .chart-col {
+  opacity: 1 !important;
+  filter: brightness(1.2);
+}
+.heat-cell.selected {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.session-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  animation: tip-in 0.15s ease-out;
+}
+.session-list-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.session-list-head .icon-btn {
+  margin-left: auto;
+}
+.session-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+.session-row {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) auto 72px;
+  align-items: center;
+  gap: 12px;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  font-size: 13px;
+}
+.session-row:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.session-row-game {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.session-row-when {
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.session-row-length {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}

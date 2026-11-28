@@ -41,6 +41,9 @@ export interface Game {
   publishers: string[];
 }
 
+/** Built-in library selections: games never played, games with achievements (by progress). */
+export type SmartView = "never-played" | "achievements";
+
 /** What a tag view filters the library on. */
 export type TagField = "genre" | "developer" | "publisher";
 
@@ -69,6 +72,8 @@ export type View =
   | { kind: "favorites" }
   | { kind: "store"; store: StoreId }
   | { kind: "collection"; id: number }
+  /** A built-in selection of the library, opened from Home's tiles. */
+  | { kind: "smart"; id: SmartView }
   /** Games with a genre, developer or publisher (from a game page's chips). */
   | { kind: "tag"; field: TagField; value: string }
   | { kind: "settings" }
