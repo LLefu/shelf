@@ -2472,12 +2472,13 @@ button.ranked-row:hover .ranked-bar {
 .week-facts strong {
   color: var(--text);
 }
+/* The chart gets most of the width; the games list a fixed share beside it. */
 .week-bars {
   flex: 1;
   display: flex;
-  gap: 6px;
+  gap: 8px;
   min-height: 130px;
-  max-width: 420px;
+  min-width: 0;
 }
 .week-day {
   flex: 1;
@@ -2499,7 +2500,7 @@ button.ranked-row:hover .ranked-bar {
   display: flex;
   flex-direction: column-reverse;
   gap: 2px;
-  width: min(20px, 100%);
+  width: min(24px, 100%);
 }
 .week-stack span {
   min-height: 2px;
@@ -2508,7 +2509,7 @@ button.ranked-row:hover .ranked-bar {
   border-radius: 4px 4px 0 0;
 }
 .week-games {
-  flex: 1;
+  flex: 0 0 clamp(220px, 34%, 320px);
   display: flex;
   flex-direction: column;
   gap: 2px;
