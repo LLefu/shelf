@@ -7,6 +7,8 @@ Write new changes under **Unreleased**; `npm run release <version>` moves them i
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-28
+
 ### Added
 - A **Home page**, where Shelf now opens: continue where you left off, this week against last week with your streak and the games you played, games new in your library, your library at a glance, your most played games, games you're close to finishing the achievements of, and your activity over 7 days to 12 months (time played per day, week or month, when in the week you play, and what you played most).
 - Home and Settings use the full width of the window.
