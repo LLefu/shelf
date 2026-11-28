@@ -606,10 +606,10 @@ function ActivityChart({
               className={`chart-slot${hover === i ? " hover" : ""}${selected === i ? " selected" : ""}${b.seconds > 0 ? "" : " no-play"}`}
               onClick={() => b.seconds > 0 && setSelected(selected === i ? null : i)}
               onKeyDown={(e) => b.seconds > 0 && (e.key === "Enter" || e.key === " ") && (e.preventDefault(), setSelected(selected === i ? null : i))}
-              tabIndex={0}
+              tabIndex={b.seconds > 0 ? 0 : -1}
               aria-label={`${b.name}: ${b.seconds ? formatHours(b.seconds) : "nothing played"}`}
-              onPointerEnter={(e) => show(i, e.currentTarget)}
-              onFocus={(e) => show(i, e.currentTarget)}
+              onPointerEnter={(e) => (b.seconds > 0 ? show(i, e.currentTarget) : hide())}
+              onFocus={(e) => (b.seconds > 0 ? show(i, e.currentTarget) : hide())}
               onBlur={hide}
             >
               {b.seconds > 0 && <span className="chart-col" style={{ height: `${Math.max(1.5, (100 * b.seconds) / top)}%` }} />}
@@ -763,6 +763,8 @@ function Heatmap({
                   style={i >= 0 ? { background: `rgb(139 108 255 / ${HEAT_STEPS[i]})` } : undefined}
                   aria-label={`${WEEKDAYS[day]}, ${hourName(hour)}: ${seconds ? formatHours(seconds) : "nothing"}`}
                   onPointerEnter={(e) => {
+                    // Nothing played here: nothing to show.
+                    if (seconds <= 0) return hide();
                     setHover({ day, hour });
                     setTip({
                       anchor: e.currentTarget.getBoundingClientRect(),
@@ -992,10 +994,10 @@ function ThisWeek({
             <div
               key={i}
               className={`week-day${i === todayIndex ? " today" : ""}${i > todayIndex ? " future" : ""}${hoverDay === i ? " hover" : ""}`}
-              tabIndex={0}
+              tabIndex={d.seconds > 0 ? 0 : -1}
               aria-label={`${d.date.toLocaleDateString(undefined, { weekday: "long" })}: ${d.seconds ? formatHours(d.seconds) : "nothing played"}`}
-              onPointerEnter={(e) => showDay(i, e.currentTarget)}
-              onFocus={(e) => showDay(i, e.currentTarget)}
+              onPointerEnter={(e) => (d.seconds > 0 ? showDay(i, e.currentTarget) : hideTip())}
+              onFocus={(e) => (d.seconds > 0 ? showDay(i, e.currentTarget) : hideTip())}
               onBlur={hideTip}
             >
               <span className="week-bar-slot">
