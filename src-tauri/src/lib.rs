@@ -41,6 +41,8 @@ pub struct AppState {
     art_rerun: AtomicBool,
     /// True while achievement counts are being refreshed.
     achievements_running: AtomicBool,
+    /// True while game details are being looked up in the background.
+    details_running: AtomicBool,
     /// Hands processes Shelf launches to the playtime watcher.
     watch_tx: Mutex<std::sync::mpsc::Sender<(i64, i64, u32)>>,
 }
@@ -128,6 +130,7 @@ pub fn run() {
                 art_running: AtomicBool::new(false),
                 art_rerun: AtomicBool::new(false),
                 achievements_running: AtomicBool::new(false),
+                details_running: AtomicBool::new(false),
                 watch_tx: Mutex::new(watch_tx),
             });
             playtime::spawn_service(app.handle().clone(), watch_rx);

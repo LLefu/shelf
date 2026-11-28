@@ -25,6 +25,8 @@ pub struct GameDetails {
     pub release_date: Option<String>,
     pub genres: Vec<String>,
     pub metacritic: Option<i64>,
+    /// The game's page on Metacritic.
+    pub metacritic_url: Option<String>,
     /// Wide banner image (absolute path), if one was found.
     pub hero_path: Option<String>,
     /// Transparent logo image (absolute path), if one was found.
@@ -41,15 +43,66 @@ pub async fn get(app: &AppHandle, game_id: i64) -> Result<GameDetails> {
         let title: String = conn.query_row("SELECT title FROM game WHERE id = ?1", [game_id], |r| r.get(0))?;
         (read(&conn, &covers, game_id)?, title, source_id(&conn, game_id, "steam")?, source_id(&conn, game_id, "gog")?)
     };
-    if let Some((details, fetched_at)) = cached {
-        if details.found || now() - fetched_at < RETRY_NOT_FOUND_SECS {
+    if let Some((details, fetched_at, art_done)) = cached {
+        // Looked up in the background without art: fetch it all now, art included.
+        if art_done && (details.found || now() - fetched_at < RETRY_NOT_FOUND_SECS) {
             return Ok(details);
         }
     }
-    let found = fetch(&state.http, &covers, game_id, &title, steam_id, gog_id).await;
+    let found = fetch(&state.http, &covers, game_id, &title, steam_id, gog_id, true).await;
     let conn = state.conn();
-    save(&conn, game_id, &found)?;
-    Ok(read(&conn, &covers, game_id)?.map(|(d, _)| d).unwrap_or_default())
+    save(&conn, game_id, &found, true)?;
+    Ok(read(&conn, &covers, game_id)?.map(|(d, _, _)| d).unwrap_or_default())
+}
+
+/// Seconds between background lookups: Steam's store API allows about 200 requests per 5 minutes.
+const BACKGROUND_PACE: std::time::Duration = std::time::Duration::from_millis(1600);
+
+/// Looks up details (text only) for every game that has none yet, one at a time, so genre and
+/// developer filters work across the library. Runs once at a time; the library refreshes as it goes.
+pub fn spawn_background(app: AppHandle) {
+    use std::sync::atomic::Ordering;
+    use tauri::Emitter;
+    if app.state::<AppState>().details_running.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        let todo: Vec<(i64, String, Option<String>, Option<String>)> = {
+            let conn = state.conn();
+            let cutoff = now() - RETRY_NOT_FOUND_SECS;
+            let ids: Vec<(i64, String)> = conn
+                .prepare(
+                    "SELECT g.id, g.title FROM game g LEFT JOIN game_details d ON d.game_id = g.id
+                     WHERE d.game_id IS NULL OR (d.found = 0 AND d.fetched_at < ?1)
+                     ORDER BY g.id",
+                )
+                .and_then(|mut s| s.query_map([cutoff], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
+                .unwrap_or_default();
+            ids.into_iter()
+                .map(|(id, title)| {
+                    let steam = source_id(&conn, id, "steam").ok().flatten();
+                    let gog = source_id(&conn, id, "gog").ok().flatten();
+                    (id, title, steam, gog)
+                })
+                .collect()
+        };
+        let covers = state.covers_dir.clone();
+        for (n, (game_id, title, steam_id, gog_id)) in todo.into_iter().enumerate() {
+            let found = fetch(&state.http, &covers, game_id, &title, steam_id, gog_id, false).await;
+            // A page opened meanwhile may have saved full details (with art): keep those.
+            let already = state.conn().query_row("SELECT 1 FROM game_details WHERE game_id = ?1 AND found = 1", [game_id], |_| Ok(())).is_ok();
+            if !already {
+                let _ = save(&state.conn(), game_id, &found, false);
+            }
+            if n % 20 == 19 {
+                let _ = app.emit("library-updated", ());
+            }
+            tokio::time::sleep(BACKGROUND_PACE).await;
+        }
+        let _ = app.emit("library-updated", ());
+        state.details_running.store(false, Ordering::SeqCst);
+    });
 }
 
 fn source_id(conn: &Connection, game_id: i64, store: &str) -> Result<Option<String>> {
@@ -62,8 +115,8 @@ fn source_id(conn: &Connection, game_id: i64, store: &str) -> Result<Option<Stri
         .optional()?)
 }
 
-/// Saved details and when they were looked up.
-fn read(conn: &Connection, covers: &Path, game_id: i64) -> Result<Option<(GameDetails, i64)>> {
+/// Saved details, when they were looked up, and whether their art was fetched.
+fn read(conn: &Connection, covers: &Path, game_id: i64) -> Result<Option<(GameDetails, i64, bool)>> {
     let list = |s: Option<String>| -> Vec<String> {
         s.map(|s| s.lines().map(str::to_string).collect()).unwrap_or_default()
     };
@@ -72,7 +125,8 @@ fn read(conn: &Connection, covers: &Path, game_id: i64) -> Result<Option<(GameDe
     };
     Ok(conn
         .query_row(
-            "SELECT found, description, developers, publishers, release_date, genres, metacritic, hero_file, logo_file, fetched_at
+            "SELECT found, description, developers, publishers, release_date, genres, metacritic, hero_file, logo_file, fetched_at,
+                    art_done, metacritic_url
              FROM game_details WHERE game_id = ?1",
             [game_id],
             |r| {
@@ -85,10 +139,12 @@ fn read(conn: &Connection, covers: &Path, game_id: i64) -> Result<Option<(GameDe
                         release_date: r.get(4)?,
                         genres: list(r.get(5)?),
                         metacritic: r.get(6)?,
+                        metacritic_url: r.get(11)?,
                         hero_path: file(r.get(7)?),
                         logo_path: file(r.get(8)?),
                     },
                     r.get(9)?,
+                    r.get(10)?,
                 ))
             },
         )
@@ -104,21 +160,24 @@ struct Found {
     release_date: Option<String>,
     genres: Vec<String>,
     metacritic: Option<i64>,
+    metacritic_url: Option<String>,
     hero_file: Option<String>,
     logo_file: Option<String>,
 }
 
 impl Found {
     fn any(&self) -> bool {
-        self.description.is_some() || self.hero_file.is_some() || !self.developers.is_empty()
+        self.description.is_some() || self.hero_file.is_some() || !self.developers.is_empty() || !self.genres.is_empty()
     }
 }
 
-fn save(conn: &Connection, game_id: i64, f: &Found) -> Result<()> {
+/// Saves looked-up details; `art_done` says whether art was part of the lookup.
+fn save(conn: &Connection, game_id: i64, f: &Found, art_done: bool) -> Result<()> {
     conn.execute(
         "INSERT OR REPLACE INTO game_details
-           (game_id, found, description, developers, publishers, release_date, genres, metacritic, hero_file, logo_file, fetched_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+           (game_id, found, description, developers, publishers, release_date, genres, metacritic, hero_file, logo_file,
+            fetched_at, art_done, metacritic_url)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             game_id,
             f.any(),
@@ -130,7 +189,9 @@ fn save(conn: &Connection, game_id: i64, f: &Found) -> Result<()> {
             f.metacritic,
             f.hero_file,
             f.logo_file,
-            now()
+            now(),
+            art_done,
+            f.metacritic_url
         ],
     )?;
     Ok(())
@@ -143,6 +204,7 @@ async fn fetch(
     title: &str,
     steam_id: Option<String>,
     gog_id: Option<String>,
+    with_art: bool,
 ) -> Found {
     let mut f = Found::default();
     let appid = match steam_id {
@@ -158,7 +220,10 @@ async fn fetch(
             f.release_date = d.release_date;
             f.genres = d.genres;
             f.metacritic = d.metacritic;
+            f.metacritic_url = d.metacritic_url;
         }
+    }
+    if let Some(appid) = appid.as_ref().filter(|_| with_art) {
         let root = steam::steam_root();
         let hero_urls: Vec<String> =
             steam::store_hero_urls(client, appid).await.into_iter().chain(steam::hero_urls(appid)).collect();
@@ -169,7 +234,7 @@ async fn fetch(
     }
 
     // GOG's catalog fills in what Steam didn't have.
-    if let Some(gog_id) = gog_id.filter(|_| f.description.is_none() || f.hero_file.is_none()) {
+    if let Some(gog_id) = gog_id.filter(|_| f.description.is_none() || (with_art && f.hero_file.is_none())) {
         if let Some(d) = gog::product_details(client, &gog_id).await {
             if f.description.is_none() {
                 f.description = d.description;
@@ -178,7 +243,7 @@ async fn fetch(
                 f.release_date = d.release_date;
                 f.genres = d.genres;
             }
-            if f.hero_file.is_none() {
+            if f.hero_file.is_none() && with_art {
                 if let Some(url) = d.background_url {
                     let file = format!("hero-{game_id}.{}", image_ext(&url));
                     f.hero_file = save_image(client, covers, None, &[url], &file).await;
@@ -281,16 +346,18 @@ mod tests {
             hero_file: Some("hero-missing-file.jpg".into()),
             ..Default::default()
         };
-        save(&conn, 1, &found).unwrap();
-        let (d, _) = read(&conn, &covers, 1).unwrap().unwrap();
+        save(&conn, 1, &found, false).unwrap();
+        let (d, _, art_done) = read(&conn, &covers, 1).unwrap().unwrap();
         assert!(d.found);
+        // Saved by the background lookup: the page fetches the art when it opens.
+        assert!(!art_done);
         assert_eq!(d.genres, ["Action", "Roguelike"]);
         assert_eq!(d.developers, ["Supergiant Games"]);
         assert!(d.publishers.is_empty());
         // Art whose file is gone isn't offered to the page.
         assert_eq!(d.hero_path, None);
 
-        save(&conn, 1, &Found::default()).unwrap();
+        save(&conn, 1, &Found::default(), true).unwrap();
         assert!(!read(&conn, &covers, 1).unwrap().unwrap().0.found);
     }
 
@@ -318,7 +385,7 @@ mod tests {
                 .collect();
             for (id, title) in games {
                 let (steam_id, gog_id) = (source_id(&conn, id, "steam").unwrap(), source_id(&conn, id, "gog").unwrap());
-                let f = rt.block_on(fetch(&client, &covers, id, &title, steam_id, gog_id));
+                let f = rt.block_on(fetch(&client, &covers, id, &title, steam_id, gog_id, true));
                 println!(
                     "[{store}] {title}: desc {} | dev {:?} | pub {:?} | {:?} | genres {:?} | meta {:?} | hero {} | logo {}",
                     f.description.as_deref().map(|d| d.chars().count()).unwrap_or(0),

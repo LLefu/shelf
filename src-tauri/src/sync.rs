@@ -70,6 +70,7 @@ pub async fn sync_all(app: &AppHandle) -> Result<SyncReport> {
     report.updated += library::merge_edition_splits(&mut state.conn(), &state.covers_dir)?;
 
     spawn_art_fetch(app.clone());
+    crate::details::spawn_background(app.clone());
     Ok(report)
 }
 

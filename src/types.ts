@@ -35,7 +35,14 @@ export interface Game {
   achievements: Achievements | null;
   /** Only available through Steam Families (you don't own it yourself). */
   familyShared: boolean;
+  /** From the store details (empty until Shelf has looked them up). */
+  genres: string[];
+  developers: string[];
+  publishers: string[];
 }
+
+/** What a tag view filters the library on. */
+export type TagField = "genre" | "developer" | "publisher";
 
 export interface Collection {
   id: number;
@@ -62,6 +69,8 @@ export type View =
   | { kind: "favorites" }
   | { kind: "store"; store: StoreId }
   | { kind: "collection"; id: number }
+  /** Games with a genre, developer or publisher (from a game page's chips). */
+  | { kind: "tag"; field: TagField; value: string }
   | { kind: "settings" }
   /** A game's detail page; `from` is the view to go back to. */
   | { kind: "game"; id: number; from: View };
@@ -160,6 +169,8 @@ export interface GameDetails {
   releaseDate: string | null;
   genres: string[];
   metacritic: number | null;
+  /** The game's page on Metacritic. */
+  metacriticUrl: string | null;
   /** Wide banner image (local path). */
   heroPath: string | null;
   /** Transparent logo image (local path). */

@@ -431,6 +431,7 @@ pub struct AppDetails {
     pub release_date: Option<String>,
     pub genres: Vec<String>,
     pub metacritic: Option<i64>,
+    pub metacritic_url: Option<String>,
 }
 
 /// The store page details of an app (public, no sign-in). `None` when Steam doesn't list it.
@@ -460,6 +461,7 @@ pub async fn app_details(client: &reqwest::Client, appid: &str) -> Option<AppDet
             .map(|a| a.iter().filter_map(|g| g["description"].as_str().map(str::to_string)).collect())
             .unwrap_or_default(),
         metacritic: d["metacritic"]["score"].as_i64(),
+        metacritic_url: d["metacritic"]["url"].as_str().filter(|u| u.starts_with("https://")).map(str::to_string),
     })
 }
 

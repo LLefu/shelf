@@ -21,6 +21,10 @@ pub struct Game {
     pub family_shared: bool,
     pub sources: Vec<Source>,
     pub collection_ids: Vec<i64>,
+    /// From the store details (empty until they're looked up), for the genre / company filters.
+    pub genres: Vec<String>,
+    pub developers: Vec<String>,
+    pub publishers: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]

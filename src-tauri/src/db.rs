@@ -125,6 +125,13 @@ CREATE TABLE game_details (
     logo_file    TEXT,
     fetched_at   INTEGER NOT NULL
 );
+"#,
+// 9: details are now also looked up in the background for the whole library (text only, so genre
+// and developer filters work); banner art follows when a game's page is opened. art_done = 0 until
+// then. Metacritic's page link comes with the score.
+r#"
+ALTER TABLE game_details ADD COLUMN art_done INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE game_details ADD COLUMN metacritic_url TEXT;
 "#];
 
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {

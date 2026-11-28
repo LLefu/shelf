@@ -2871,3 +2871,46 @@ button.ranked-row:hover {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+
+.chip.clickable {
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+.chip.clickable:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.metacritic.clickable {
+  gap: 4px;
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  transition: filter 0.12s;
+}
+.metacritic.clickable:hover {
+  filter: brightness(1.12);
+}
+
+/* The library's filter (Genre: RPG ✕), first in the toolbar. */
+.view-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 6px 0 14px;
+  border: 1px solid rgb(139 108 255 / 0.4);
+  border-radius: var(--radius);
+  background: rgb(139 108 255 / 0.1);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.view-chip strong {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

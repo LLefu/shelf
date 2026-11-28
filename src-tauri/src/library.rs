@@ -32,6 +32,9 @@ pub fn list_games(conn: &Connection, covers_dir: &Path) -> Result<Vec<Game>> {
                 family_shared: false,
                 sources: Vec::new(),
                 collection_ids: Vec::new(),
+                genres: Vec::new(),
+                developers: Vec::new(),
+                publishers: Vec::new(),
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -88,6 +91,19 @@ pub fn list_games(conn: &Connection, covers_dir: &Path) -> Result<Vec<Game>> {
             source.last_played = source.last_played.max(Some(last));
         }
         games[i].sources.push(source);
+    }
+
+    let lines = |s: Option<String>| -> Vec<String> { s.map(|s| s.lines().map(str::to_string).collect()).unwrap_or_default() };
+    let mut stmt = conn.prepare("SELECT game_id, genres, developers, publishers FROM game_details WHERE found = 1")?;
+    for row in stmt.query_map([], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?))
+    })? {
+        let (game_id, genres, developers, publishers) = row?;
+        if let Some(&i) = index.get(&game_id) {
+            games[i].genres = lines(genres);
+            games[i].developers = lines(developers);
+            games[i].publishers = lines(publishers);
+        }
     }
 
     let mut stmt = conn.prepare("SELECT game_id, collection_id FROM collection_game")?;

@@ -19,7 +19,7 @@ import { UpdateDialog, UpdatedDialog } from "./components/UpdateDialog";
 import { useUpdater } from "./updater";
 import { ADDABLE_RE, targetFromFile, type LaunchTarget } from "./launchTarget";
 import { STORES, canInstall, installSources } from "./stores";
-import type { Collection, Game, QuitState, RunningGame, SortKey, StoreStatus, View } from "./types";
+import type { Collection, Game, QuitState, RunningGame, SortKey, StoreStatus, View, TagField } from "./types";
 import catCurious from "./assets/brand/cat-curious.svg";
 import catPeek from "./assets/brand/cat-peek.svg";
 import "./App.css";
@@ -35,6 +35,12 @@ const QUIT_GRACE_MS = 8000;
 
 type DialogState = { game: Game | null; initial?: LaunchTarget; missing?: boolean } | null;
 type MenuState = { x: number; y: number; items: MenuItem[] } | null;
+
+/** A game's genres, developers or publishers. */
+function tagValues(g: Game, field: TagField): string[] {
+  return field === "genre" ? g.genres : field === "developer" ? g.developers : g.publishers;
+}
+const TAG_LABEL: Record<TagField, string> = { genre: "Genre", developer: "Developer", publisher: "Publisher" };
 
 /** How many steps back Shelf remembers. */
 const HISTORY_LIMIT = 50;
@@ -295,6 +301,7 @@ export default function App() {
       if (listView.kind === "favorites" && !g.favorite) return false;
       if (listView.kind === "store" && !g.sources.some((s) => s.store === listView.store && !s.variant)) return false;
       if (listView.kind === "collection" && !g.collectionIds.includes(listView.id)) return false;
+      if (listView.kind === "tag" && !tagValues(g, listView.field).includes(listView.value)) return false;
       return !q || g.title.toLowerCase().includes(q);
     });
     const byTitle = (a: Game, b: Game) => a.sortTitle.localeCompare(b.sortTitle, undefined, { numeric: true });
@@ -313,6 +320,7 @@ export default function App() {
     : listView.kind === "store" ? STORES[listView.store].name
     : listView.kind === "settings" ? "Settings"
     : listView.kind === "collection" ? (collections.find((c) => c.id === listView.id)?.name ?? "")
+    : listView.kind === "tag" ? listView.value
     : "";
 
   /** Opens a game's page; "back" returns to the library view it was opened from. */
@@ -585,6 +593,16 @@ export default function App() {
       // Stays mounted (hidden) behind a game's page, so going back keeps the scroll position.
       <main className="main" style={view.kind === "game" ? { display: "none" } : undefined}>
         <header className="toolbar" data-tauri-drag-region>
+          {listView.kind === "tag" && (
+            // What the library is filtered to; ✕ goes back to All games.
+            <div className="view-chip">
+              <span className="muted">{TAG_LABEL[listView.field]}</span>
+              <strong>{listView.value}</strong>
+              <button className="icon-btn" title="Show all games" onClick={() => setView({ kind: "all" })}>
+                <Icon name="close" size={13} />
+              </button>
+            </div>
+          )}
           <div className="search">
             <Icon name="search" />
             <input
@@ -702,6 +720,7 @@ export default function App() {
             onToggleFavorite={toggleFavorite}
             onMenu={openGameMenu}
             onError={showError}
+            onTag={(field, value) => setView({ kind: "tag", field, value })}
           />
         </main>
       )}

@@ -1,8 +1,9 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState } from "react";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { STORES, canInstall, formatLastPlayed, formatPlaytime, installSources, installStore } from "../stores";
-import type { Game, GameDetails, GameSessions, QuitState } from "../types";
+import type { Game, GameDetails, GameSessions, QuitState, TagField } from "../types";
 import { Icon } from "./Icon";
 import { StoreIcon } from "./StoreIcon";
 
@@ -22,6 +23,8 @@ interface Props {
   onMenu: (game: Game, x: number, y: number) => void;
   /** Shows a failed action (e.g. a store app that isn't installed). */
   onError: (e: unknown) => void;
+  /** Opens the library filtered to a genre, developer or publisher. */
+  onTag: (field: TagField, value: string) => void;
 }
 
 /** A game's own page: banner, stats, the stores you own it on, store info and your sessions. */
@@ -132,7 +135,7 @@ export function GameDetail(props: Props) {
         />
         <div className="detail-columns">
           <div className="detail-main">
-            <About details={details} loading={loading} />
+            <About details={details} loading={loading} onTag={props.onTag} />
             <Sessions sessions={sessions} sectionRef={sessionsRef} />
           </div>
           <aside className="detail-side">
@@ -434,7 +437,7 @@ function Copies({ game, running, onLaunchSource, onError }: Props) {
 
 // ---------- about ----------
 
-function About({ details, loading }: { details: GameDetails | null; loading: boolean }) {
+function About({ details, loading, onTag }: { details: GameDetails | null; loading: boolean; onTag: Props["onTag"] }) {
   if (loading && !details)
     return (
       <section className="detail-section">
@@ -444,9 +447,19 @@ function About({ details, loading }: { details: GameDetails | null; loading: boo
       </section>
     );
   if (!details?.found) return null;
-  const facts: [string, string][] = [];
-  if (details.developers.length) facts.push([details.developers.length > 1 ? "Developers" : "Developer", details.developers.join(", ")]);
-  if (details.publishers.length) facts.push([details.publishers.length > 1 ? "Publishers" : "Publisher", details.publishers.join(", ")]);
+  // Each name opens your library filtered to it.
+  const names = (field: TagField, list: string[]) =>
+    list.map((name, i) => (
+      <Fragment key={name}>
+        {i > 0 && ", "}
+        <button className="link" onClick={() => onTag(field, name)} title={`Your games by ${name}`}>
+          {name}
+        </button>
+      </Fragment>
+    ));
+  const facts: [string, React.ReactNode][] = [];
+  if (details.developers.length) facts.push([details.developers.length > 1 ? "Developers" : "Developer", names("developer", details.developers)]);
+  if (details.publishers.length) facts.push([details.publishers.length > 1 ? "Publishers" : "Publisher", names("publisher", details.publishers)]);
   if (details.releaseDate) facts.push(["Released", details.releaseDate]);
   return (
     <section className="detail-section">
@@ -465,9 +478,9 @@ function About({ details, loading }: { details: GameDetails | null; loading: boo
               <dt>Genres</dt>
               <dd className="chips">
                 {details.genres.map((g) => (
-                  <span key={g} className="chip">
+                  <button key={g} className="chip clickable" onClick={() => onTag("genre", g)} title={`Your ${g} games`}>
                     {g}
-                  </span>
+                  </button>
                 ))}
               </dd>
             </div>
@@ -476,9 +489,20 @@ function About({ details, loading }: { details: GameDetails | null; loading: boo
             <div>
               <dt>Metacritic</dt>
               <dd>
-                <span className={`metacritic ${details.metacritic >= 75 ? "good" : details.metacritic >= 50 ? "mixed" : "bad"}`}>
-                  {details.metacritic}
-                </span>
+                {details.metacriticUrl ? (
+                  <button
+                    className={`metacritic clickable ${details.metacritic >= 75 ? "good" : details.metacritic >= 50 ? "mixed" : "bad"}`}
+                    onClick={() => openUrl(details.metacriticUrl!)}
+                    title="Open on Metacritic"
+                  >
+                    {details.metacritic}
+                    <Icon name="external" size={11} />
+                  </button>
+                ) : (
+                  <span className={`metacritic ${details.metacritic >= 75 ? "good" : details.metacritic >= 50 ? "mixed" : "bad"}`}>
+                    {details.metacritic}
+                  </span>
+                )}
               </dd>
             </div>
           )}
