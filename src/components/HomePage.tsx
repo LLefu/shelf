@@ -4,6 +4,7 @@ import { formatLastPlayed, formatPlaytime } from "../stores";
 import type { ActivityData, Game } from "../types";
 import { Cover } from "./Cover";
 import { Icon } from "./Icon";
+import { StoreIcon } from "./StoreIcon";
 
 interface Props {
   games: Game[];
@@ -15,13 +16,18 @@ interface Props {
 }
 
 /**
- * The home page: what you played last, your library at a glance, most played and nearly finished
- * games, then your activity in a chosen period (from Shelf's own session tracking).
+ * The home page: what you played last, this week and what's new, your library at a glance, most
+ * played and nearly finished games, then your activity in a chosen period (from Shelf's own
+ * session tracking). Uses the full width; pairs stack on narrow windows.
  */
 export function HomePage({ games, running, onOpen, onLaunch }: Props) {
   return (
     <div className="home">
       <ContinuePlaying games={games} running={running} onOpen={onOpen} onLaunch={onLaunch} />
+      <div className="home-pair">
+        <ThisWeek running={running} />
+        <NewInLibrary games={games} onOpen={onOpen} />
+      </div>
       <LibraryStats games={games} />
       <div className="home-pair">
         <MostPlayed games={games} onOpen={onOpen} />
@@ -274,9 +280,18 @@ function Activity({ games, running, onOpen }: { games: Game[]; running: Map<numb
     const perGame = new Map<number, number>();
     let sessions = 0;
     let longest: { seconds: number; gameId: number } | null = null;
+    // Seconds per weekday (Monday first) and hour of the day.
+    const heat = Array.from({ length: 7 }, () => new Array<number>(24).fill(0));
     for (const s of data?.sessions ?? []) {
       const start = Math.max(s.startedAt, since);
       if (s.endedAt <= start) continue;
+      for (let t = start; t < s.endedAt; ) {
+        const d = new Date(t * 1000);
+        const nextHour = new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours() + 1).getTime() / 1000;
+        const to = Math.min(s.endedAt, nextHour);
+        heat[(d.getDay() + 6) % 7][d.getHours()] += to - t;
+        t = to;
+      }
       sessions++;
       const length = s.endedAt - s.startedAt;
       if (!longest || length > longest.seconds) longest = { seconds: length, gameId: s.gameId };
@@ -290,7 +305,7 @@ function Activity({ games, running, onOpen }: { games: Game[]; running: Map<numb
       }
     }
     const total = filled.reduce((sum, b) => sum + b.seconds, 0);
-    return { filled, perGame, sessions, longest, total };
+    return { filled, perGame, sessions, longest, total, heat };
   }, [data, frame, since]);
 
   const top: Bar[] = [...stats.perGame.entries()]
@@ -333,13 +348,18 @@ function Activity({ games, running, onOpen }: { games: Game[]; running: Map<numb
             sub={longestGame?.title}
           />
         </div>
+        <section className="card home-card">
+          <h2 className="home-card-title">Time played</h2>
+          <p className="muted small">
+            Per {period === "90d" ? "week" : period === "12m" ? "month" : "day"}
+          </p>
+          <ActivityChart buckets={stats.filled} byId={byId} />
+        </section>
         <div className="home-pair wide-left">
           <section className="card home-card">
-            <h2 className="home-card-title">Time played</h2>
-            <p className="muted small">
-              Per {period === "90d" ? "week" : period === "12m" ? "month" : "day"}
-            </p>
-            <ActivityChart buckets={stats.filled} byId={byId} />
+            <h2 className="home-card-title">When you play</h2>
+            <p className="muted small">Time played per weekday and hour of the day</p>
+            <Heatmap heat={stats.heat} />
           </section>
           <section className="card home-card">
             <h2 className="home-card-title">Most played in this period</h2>
@@ -422,6 +442,234 @@ function niceTicks(max: number): number[] {
   const out = [0];
   while (out[out.length - 1] < max) out.push(out[out.length - 1] + step);
   return out;
+}
+
+// ---------- when you play ----------
+
+const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+/** Opacity steps of the accent for the heatmap: more time, more ink (one hue, faint to strong). */
+const HEAT_STEPS = [0.22, 0.42, 0.62, 0.82, 1];
+
+/** Weekday × hour grid; each cell's ink steps up with the time played in that hour. */
+function Heatmap({ heat }: { heat: number[][] }) {
+  const [hover, setHover] = useState<{ day: number; hour: number } | null>(null);
+  const max = Math.max(...heat.flat(), 0);
+  const step = (seconds: number) =>
+    seconds <= 0 || max <= 0 ? -1 : Math.min(HEAT_STEPS.length - 1, Math.floor((seconds / max) * HEAT_STEPS.length));
+  const hourName = (h: number) => `${String(h).padStart(2, "0")}:00–${String((h + 1) % 24).padStart(2, "0")}:00`;
+  const hovered = hover ? heat[hover.day][hover.hour] : 0;
+
+  return (
+    <div className="heatmap">
+      <div className="heat-grid" onPointerLeave={() => setHover(null)}>
+        {heat.map((row, day) => (
+          <div key={day} className="heat-row">
+            <span className="heat-day">{WEEKDAYS[day].slice(0, 3)}</span>
+            {row.map((seconds, hour) => {
+              const i = step(seconds);
+              return (
+                <span
+                  key={hour}
+                  className={`heat-cell${hover?.day === day && hover.hour === hour ? " hover" : ""}`}
+                  style={i >= 0 ? { background: `rgb(139 108 255 / ${HEAT_STEPS[i]})` } : undefined}
+                  aria-label={`${WEEKDAYS[day]}, ${hourName(hour)}: ${seconds ? formatHours(seconds) : "nothing"}`}
+                  onPointerEnter={() => setHover({ day, hour })}
+                />
+              );
+            })}
+          </div>
+        ))}
+        <div className="heat-row heat-hours">
+          <span className="heat-day" />
+          {Array.from({ length: 24 }, (_, h) => (
+            <span key={h}>{h % 6 === 0 ? String(h).padStart(2, "0") : ""}</span>
+          ))}
+        </div>
+      </div>
+      <div className="heat-foot">
+        <span className="muted small">
+          {hover
+            ? `${WEEKDAYS[hover.day]}s, ${hourName(hover.hour)}: ${hovered ? formatHours(hovered) : "nothing played"}`
+            : max > 0
+              ? "Hover a cell for the time played"
+              : "Nothing played in this period"}
+        </span>
+        <span className="heat-legend" aria-hidden>
+          Less
+          {HEAT_STEPS.map((o) => (
+            <span key={o} style={{ background: `rgb(139 108 255 / ${o})` }} />
+          ))}
+          More
+        </span>
+      </div>
+    </div>
+  );
+}
+
+// ---------- this week ----------
+
+/** Monday 00:00 of the week `weeksAgo` weeks back, in your local time. */
+function weekStart(weeksAgo: number): Date {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7) - 7 * weeksAgo);
+}
+
+/** Seconds played per local day, keyed by midnight (ms). Sessions past midnight count for both days. */
+function secondsPerDay(sessions: ActivityData["sessions"], since: number): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const s of sessions) {
+    for (let t = Math.max(s.startedAt, since); t < s.endedAt; ) {
+      const d = new Date(t * 1000);
+      const midnight = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+      const next = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime() / 1000;
+      const to = Math.min(s.endedAt, next);
+      out.set(midnight, (out.get(midnight) ?? 0) + to - t);
+      t = to;
+    }
+  }
+  return out;
+}
+
+/** This week against last week, your streak of days played, and a bar per day of this week. */
+function ThisWeek({ running }: { running: Map<number, number> }) {
+  const [data, setData] = useState<ActivityData | null>(null);
+  const runningKey = [...running.keys()].join(",");
+  // Enough history for a long streak (from midnight, so it's stable through the day).
+  const since = useMemo(() => {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    return Math.floor(d.getTime() / 1000) - 120 * 86400;
+  }, []);
+
+  useEffect(() => {
+    let live = true;
+    const load = () =>
+      api
+        .activity(since)
+        .then((d) => live && setData(d))
+        .catch(() => {});
+    load();
+    const timer = runningKey ? setInterval(load, 60_000) : undefined;
+    return () => {
+      live = false;
+      if (timer) clearInterval(timer);
+    };
+  }, [since, runningKey]);
+
+  const w = useMemo(() => {
+    const days = secondsPerDay(data?.sessions ?? [], since);
+    const thisStart = weekStart(0);
+    const lastStart = weekStart(1);
+    const week = Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(thisStart.getFullYear(), thisStart.getMonth(), thisStart.getDate() + i);
+      return { date: d, seconds: days.get(d.getTime()) ?? 0 };
+    });
+    let last = 0;
+    for (let i = 0; i < 7; i++) {
+      last += days.get(new Date(lastStart.getFullYear(), lastStart.getMonth(), lastStart.getDate() + i).getTime()) ?? 0;
+    }
+    // Days in a row up to today; not having played yet today doesn't break it.
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    let streak = 0;
+    for (let i = (days.get(today.getTime()) ?? 0) > 0 ? 0 : 1; i < 400; i++) {
+      const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i).getTime();
+      if ((days.get(d) ?? 0) <= 0) break;
+      streak++;
+    }
+    const total = week.reduce((sum, d) => sum + d.seconds, 0);
+    return { week, total, last, streak, daysPlayed: week.filter((d) => d.seconds > 0).length };
+  }, [data, since]);
+
+  const diff = w.total - w.last;
+  const compare =
+    w.last === 0 && w.total === 0
+      ? "Nothing played last week either"
+      : Math.abs(diff) < 60
+        ? "About the same as last week"
+        : `${formatHours(Math.abs(diff))} ${diff > 0 ? "more" : "less"} than last week`;
+  const max = Math.max(...w.week.map((d) => d.seconds), 1);
+  const todayIndex = (new Date().getDay() + 6) % 7;
+
+  return (
+    <section className="card home-card week-card">
+      <h2 className="home-card-title">This week</h2>
+      <div className="week-body">
+        <div className="week-figures">
+          <div className="week-total">{w.total ? formatHours(w.total) : "0 h"}</div>
+          <div className="muted small">{compare}</div>
+          <div className="week-facts">
+            <span>
+              <strong>{w.daysPlayed}</strong> of 7 days played
+            </span>
+            <span>
+              <strong>{w.streak}</strong> {w.streak === 1 ? "day" : "days"} in a row
+            </span>
+          </div>
+        </div>
+        <div className="week-bars" aria-label="Time played per day this week">
+          {w.week.map((d, i) => (
+            <div
+              key={i}
+              className={`week-day${i === todayIndex ? " today" : ""}${i > todayIndex ? " future" : ""}`}
+              title={`${d.date.toLocaleDateString(undefined, { weekday: "long" })}: ${d.seconds ? formatHours(d.seconds) : "nothing"}`}
+            >
+              <span className="week-bar-slot">
+                {d.seconds > 0 && <span className="week-bar" style={{ height: `${Math.max(6, (100 * d.seconds) / max)}%` }} />}
+              </span>
+              <span className="week-label">{d.date.toLocaleDateString(undefined, { weekday: "narrow" })}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// ---------- new in your library ----------
+
+/**
+ * Games that appeared in the last 30 days, newest first. The first big import (everything Shelf
+ * found when you set it up) doesn't count as new.
+ */
+function NewInLibrary({ games, onOpen }: { games: Game[]; onOpen: (g: Game) => void }) {
+  const list = useMemo(() => {
+    if (games.length === 0) return [];
+    const firstImport = Math.min(...games.map((g) => g.addedAt));
+    const cutoff = Math.max(firstImport + 3600, Date.now() / 1000 - 30 * 86400);
+    return games
+      .filter((g) => g.addedAt > cutoff)
+      .sort((a, b) => b.addedAt - a.addedAt)
+      .slice(0, 6);
+  }, [games]);
+
+  return (
+    <section className="card home-card">
+      <h2 className="home-card-title">New in your library</h2>
+      <p className="muted small">Added in the last 30 days</p>
+      {list.length === 0 ? (
+        <p className="muted small home-empty">Nothing new lately. New purchases and free games show up here after a sync.</p>
+      ) : (
+        <div className="new-list">
+          {list.map((g) => (
+            <button key={g.id} className="new-row" onClick={() => onOpen(g)}>
+              <span className="new-cover">
+                <Cover path={g.coverPath} title={g.title} />
+              </span>
+              <span className="new-title">{g.title}</span>
+              <span className="new-stores">
+                {[...new Set(g.sources.filter((s) => !s.variant).map((s) => s.store))].map((st) => (
+                  <StoreIcon key={st} store={st} size={13} />
+                ))}
+              </span>
+              <span className="new-when">{formatLastPlayed(g.addedAt)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
+  );
 }
 
 // ---------- almost done ----------

@@ -1042,7 +1042,6 @@ select {
   display: flex;
   flex-direction: column;
   gap: 28px;
-  max-width: 1600px;
 }
 .settings-section-head {
   margin-bottom: 14px;
@@ -2157,7 +2156,6 @@ select {
   display: flex;
   flex-direction: column;
   gap: 32px;
-  max-width: 1600px;
 }
 .home-section {
   display: flex;
@@ -2400,7 +2398,7 @@ button.ranked-row:hover .ranked-bar {
 }
 .meter-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(80px, 140px) 56px;
+  grid-template-columns: minmax(0, 38%) minmax(0, 1fr) 56px;
   align-items: center;
   gap: 12px;
   padding: 6px;
@@ -2436,3 +2434,183 @@ button.ranked-row:hover .ranked-bar {
   font-variant-numeric: tabular-nums;
 }
 
+
+/* This week: the total and facts on top, a bar per day across the card below. */
+.week-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 10px;
+  flex: 1;
+}
+.week-figures {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: end;
+  column-gap: 24px;
+  row-gap: 2px;
+}
+.week-figures .muted {
+  grid-column: 1;
+}
+.week-total {
+  font-size: 32px;
+  font-weight: 650;
+  line-height: 1.1;
+}
+.week-facts {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  justify-self: end;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+.week-facts strong {
+  color: var(--text);
+}
+.week-bars {
+  flex: 1;
+  display: flex;
+  gap: 6px;
+  min-height: 110px;
+}
+.week-day {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.week-bar-slot {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  border-bottom: 1px solid #3a3f4d;
+}
+.week-bar {
+  width: min(18px, 100%);
+  border-radius: 4px 4px 0 0;
+  background: var(--accent);
+}
+.week-label {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+.week-day.today .week-label {
+  color: var(--text);
+  font-weight: 650;
+}
+.week-day.future .week-bar-slot {
+  border-bottom-style: dashed;
+  border-bottom-color: var(--border);
+}
+
+/* New in your library: compact rows with a small cover. */
+.new-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.new-row {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  font-size: 13px;
+}
+.new-row:hover {
+  background: var(--bg-hover);
+}
+.new-cover {
+  position: relative;
+  width: 26px;
+  aspect-ratio: 2 / 3;
+  border-radius: 3px;
+  overflow: hidden;
+}
+.new-cover .cover-placeholder span {
+  display: none;
+}
+.new-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.new-stores {
+  display: flex;
+  gap: 5px;
+  color: var(--text-dim);
+}
+.new-when {
+  min-width: 70px;
+  text-align: right;
+  color: var(--text-faint);
+  font-size: 12px;
+}
+
+/* When you play: weekday × hour cells, one hue stepping up with time played. */
+.heatmap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.heat-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.heat-row {
+  display: grid;
+  grid-template-columns: 34px repeat(24, minmax(0, 1fr));
+  gap: 3px;
+  align-items: center;
+}
+.heat-day {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+.heat-cell {
+  height: 18px;
+  border-radius: 3px;
+  background: var(--bg-hover);
+}
+.heat-cell.hover {
+  outline: 2px solid var(--text);
+  outline-offset: -1px;
+}
+.heat-hours span {
+  font-size: 10px;
+  color: var(--text-faint);
+  white-space: nowrap;
+  overflow: visible;
+}
+.heat-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.heat-legend {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+.heat-legend span {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+}
