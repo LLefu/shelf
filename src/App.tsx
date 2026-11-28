@@ -1,7 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useLayoutEffect } from "react";
 import { api, errorMessage } from "./api";
 import { ContextMenu, type MenuItem } from "./components/ContextMenu";
 import { GameDetail } from "./components/GameDetail";
@@ -42,6 +42,35 @@ function tagValues(g: Game, field: TagField): string[] {
 }
 const TAG_LABEL: Record<TagField, string> = { genre: "Genre", developer: "Developer", publisher: "Publisher" };
 const SMART_LABEL: Record<SmartView, string> = { "never-played": "Never played", achievements: "Achievement progress" };
+
+/** A step in the back/forward history: the view, and how far down its page was scrolled. */
+interface HistoryEntry {
+  view: View;
+  scroll: number;
+}
+
+/** The scrolling area of the page on screen (library, Home, Settings or a game's page). */
+function pageScroller(): HTMLElement | null {
+  for (const el of document.querySelectorAll<HTMLElement>(".grid-scroll, .detail-scroll")) {
+    if (el.offsetParent !== null) return el;
+  }
+  return null;
+}
+
+/**
+ * Scrolls the page on screen to `top`. Pages that are still loading (a game's details, the
+ * library's covers) may not be tall enough yet, so it tries again a few times as they grow.
+ */
+function scrollPageTo(top: number) {
+  const apply = () => {
+    const el = pageScroller();
+    if (!el) return false;
+    el.scrollTop = top;
+    return Math.abs(el.scrollTop - top) < 2;
+  };
+  if (apply() || top === 0) return;
+  for (const wait of [50, 150, 350, 700]) setTimeout(apply, wait);
+}
 
 /** How many steps back Shelf remembers. */
 const HISTORY_LIMIT = 50;
@@ -182,40 +211,56 @@ export default function App() {
 
   // --- history: back / forward like a browser -------------------------------
 
-  /** Views to go back to (newest last) and forward to (newest last). */
-  const backStack = useRef<View[]>([]);
-  const forwardStack = useRef<View[]>([]);
-  /** The view before the latest change, and whether that change was a back/forward step. */
+  /** Steps to go back to and forward to (newest last), each with how far down it was scrolled. */
+  const backStack = useRef<HistoryEntry[]>([]);
+  const forwardStack = useRef<HistoryEntry[]>([]);
+  /** The view before the latest change, and the scroll position to restore for this change. */
   const lastView = useRef<View>(view);
-  const travelling = useRef(false);
+  const travelling = useRef<number | null>(null);
+  /** How far the current page is scrolled, kept up to date while you scroll. */
+  const scrollTop = useRef(0);
 
-  // Every view change is a step in the history, except going back or forward through it.
+  // Remember the current page's scroll position as you scroll (the page may be hidden or gone by
+  // the time the view changes, so it can't be read afterwards).
   useEffect(() => {
+    const onScroll = (e: Event) => {
+      const el = e.target;
+      if (el instanceof HTMLElement && el === pageScroller()) scrollTop.current = el.scrollTop;
+    };
+    window.addEventListener("scroll", onScroll, true);
+    return () => window.removeEventListener("scroll", onScroll, true);
+  }, []);
+
+  // Every view change is a step in the history, except going back or forward through it. A new
+  // page starts at the top; going back or forward returns to where you were.
+  useLayoutEffect(() => {
     const prev = lastView.current;
     lastView.current = view;
     if (JSON.stringify(prev) === JSON.stringify(view)) return;
-    if (travelling.current) {
-      travelling.current = false;
-      return;
+    const restore = travelling.current;
+    travelling.current = null;
+    if (restore == null) {
+      backStack.current.push({ view: prev, scroll: scrollTop.current });
+      if (backStack.current.length > HISTORY_LIMIT) backStack.current.shift();
+      forwardStack.current = [];
     }
-    backStack.current.push(prev);
-    if (backStack.current.length > HISTORY_LIMIT) backStack.current.shift();
-    forwardStack.current = [];
+    scrollPageTo(restore ?? 0);
+    scrollTop.current = restore ?? 0;
   }, [view]);
 
   const goBack = useCallback(() => {
     const prev = backStack.current.pop();
     if (!prev) return;
-    forwardStack.current.push(lastView.current);
-    travelling.current = true;
-    setView(prev);
+    forwardStack.current.push({ view: lastView.current, scroll: scrollTop.current });
+    travelling.current = prev.scroll;
+    setView(prev.view);
   }, []);
   const goForward = useCallback(() => {
     const next = forwardStack.current.pop();
     if (!next) return;
-    backStack.current.push(lastView.current);
-    travelling.current = true;
-    setView(next);
+    backStack.current.push({ view: lastView.current, scroll: scrollTop.current });
+    travelling.current = next.scroll;
+    setView(next.view);
   }, []);
 
   // The mouse's back/forward buttons, Alt+Left/Right and the keyboard's browser keys.
@@ -366,7 +411,7 @@ export default function App() {
     const v = lastView.current;
     if (v.kind !== "game") return;
     const prev = backStack.current[backStack.current.length - 1];
-    if (prev && JSON.stringify(prev) === JSON.stringify(v.from)) goBack();
+    if (prev && JSON.stringify(prev.view) === JSON.stringify(v.from)) goBack();
     else setView(v.from);
   }, [goBack]);
   const launchSource = useCallback(
