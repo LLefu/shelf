@@ -71,6 +71,8 @@ pub async fn sync_all(app: &AppHandle) -> Result<SyncReport> {
 
     spawn_art_fetch(app.clone());
     crate::details::spawn_background(app.clone());
+    // New games may have become your most recent ones in the tray menu.
+    crate::tray::refresh_menu(app);
     Ok(report)
 }
 

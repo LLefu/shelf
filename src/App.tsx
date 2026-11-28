@@ -137,6 +137,12 @@ export default function App() {
       }),
       // Signed in or out somewhere: the banner may change.
       listen("accounts-changed", () => api.getStoreStatus().then(setStoreStatus).catch(() => {})),
+      // The tray menu's Home / Library / Settings.
+      listen<string>("navigate", (e) =>
+        setView(e.payload === "settings" ? { kind: "settings" } : e.payload === "library" ? { kind: "all" } : { kind: "home" }),
+      ),
+      // Something the tray menu started went wrong (e.g. a game that couldn't start).
+      listen<string>("shelf-error", (e) => showError(e.payload)),
       listen<RunningGame>("game-started", (e) => setRunning((r) => new Map(r).set(e.payload.gameId, e.payload.startedAt))),
       listen<number>("game-stopped", (e) => {
         setRunning((r) => {

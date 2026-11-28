@@ -10,6 +10,9 @@ Write new changes under **Unreleased**; `npm run release <version>` moves them i
 ### Added
 - A **Home page**, where Shelf now opens: continue where you left off, this week against last week with your streak and the games you played, games new in your library, your library at a glance, your most played games, games you're close to finishing the achievements of, and your activity over 7 days to 12 months (time played per day, week or month, when in the week you play, and what you played most).
 - Home and Settings use the full width of the window.
+- **Click through everything**: on a game's page, Achievements opens your achievements in Steam, each store row opens the game in that store's app, "Installed" opens the game's folder, genres and developers show all your games with them, and the Metacritic score opens Metacritic. On Home, the library tiles open the matching part of your library (most played, never played, achievement progress), and clicking a day in Time played or a cell in When you play lists those sessions. The Now playing card opens the game, and a store badge on a card shows that store's games.
+- The **tray menu** lists your recent games to start them straight away, Quit for a running game, and Home, Library and Settings.
+- **Back and forward** with your mouse's side buttons or Alt+Left/Right.
 - **Start with Windows**, on by default: Shelf starts quietly in the tray when you log in, so playtime is tracked from the start. Turn it off in Settings → General.
 
 ### Changed
