@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { formatLastPlayed, formatPlaytime } from "../stores";
+import { mockActivity } from "../mockActivity";
 import type { ActivityData, Game } from "../types";
 import { Cover } from "./Cover";
 import { Icon } from "./Icon";
@@ -22,12 +23,46 @@ interface Props {
  * played and nearly finished games, then your activity in a chosen period (from Shelf's own
  * session tracking). Uses the full width; pairs stack on narrow windows.
  */
+/** Dev builds can swap the activity data for generated sessions (remembered in this browser). */
+const MOCK_KEY = "shelf.mockActivity";
+function readMockFlag(): boolean {
+  try {
+    return import.meta.env.DEV && localStorage.getItem(MOCK_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** Loads sessions since a time (unix seconds): Shelf's own, or mock ones in dev. */
+type LoadActivity = (since: number) => Promise<ActivityData>;
+
 export function HomePage({ games, running, onOpen, onLaunch, onViewLibrary }: Props) {
+  const [mock, setMock] = useState(readMockFlag);
+  const load: LoadActivity = useCallback(
+    (since: number) => (mock ? Promise.resolve(mockActivity(games, since)) : api.activity(since)),
+    [mock, games],
+  );
+  const toggleMock = (on: boolean) => {
+    setMock(on);
+    try {
+      localStorage.setItem(MOCK_KEY, on ? "1" : "0");
+    } catch {
+      /* not remembered; fine */
+    }
+  };
+
   return (
     <div className="home">
+      {import.meta.env.DEV && (
+        <label className="dev-toggle">
+          <input type="checkbox" checked={mock} onChange={(e) => toggleMock(e.target.checked)} />
+          Mock activity data
+          <span className="hint">dev builds only · a year of generated sessions for your games</span>
+        </label>
+      )}
       <ContinuePlaying games={games} running={running} onOpen={onOpen} onLaunch={onLaunch} />
       <div className="home-pair">
-        <ThisWeek games={games} running={running} onOpen={onOpen} />
+        <ThisWeek games={games} running={running} onOpen={onOpen} load={load} />
         <NewInLibrary games={games} onOpen={onOpen} />
       </div>
       <LibraryStats games={games} onViewLibrary={onViewLibrary} />
@@ -35,7 +70,7 @@ export function HomePage({ games, running, onOpen, onLaunch, onViewLibrary }: Pr
         <MostPlayed games={games} onOpen={onOpen} />
         <AlmostDone games={games} onOpen={onOpen} />
       </div>
-      <Activity games={games} running={running} onOpen={onOpen} />
+      <Activity games={games} running={running} onOpen={onOpen} load={load} />
     </div>
   );
 }
@@ -254,7 +289,17 @@ function buckets(period: Period): Bucket[] {
   return out;
 }
 
-function Activity({ games, running, onOpen }: { games: Game[]; running: Map<number, number>; onOpen: (g: Game) => void }) {
+function Activity({
+  games,
+  running,
+  onOpen,
+  load: loadActivity,
+}: {
+  games: Game[];
+  running: Map<number, number>;
+  onOpen: (g: Game) => void;
+  load: LoadActivity;
+}) {
   const [period, setPeriod] = useState<Period>("30d");
   const [data, setData] = useState<ActivityData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -267,8 +312,7 @@ function Activity({ games, running, onOpen }: { games: Game[]; running: Map<numb
     let live = true;
     setLoading(true);
     const load = () =>
-      api
-        .activity(since)
+      loadActivity(since)
         .then((d) => live && setData(d))
         .catch(() => {})
         .finally(() => live && setLoading(false));
@@ -279,7 +323,7 @@ function Activity({ games, running, onOpen }: { games: Game[]; running: Map<numb
       live = false;
       if (timer) clearInterval(timer);
     };
-  }, [since, runningKey]);
+  }, [since, runningKey, loadActivity]);
 
   const byId = useMemo(() => new Map(games.map((g) => [g.id, g])), [games]);
 
@@ -555,7 +599,17 @@ const OTHER_COLOR = "#5f6675";
  * This week against last week, days played and your streak; a bar per day split by game, and the
  * games you played this week (cover, color, time).
  */
-function ThisWeek({ games, running, onOpen }: { games: Game[]; running: Map<number, number>; onOpen: (g: Game) => void }) {
+function ThisWeek({
+  games,
+  running,
+  onOpen,
+  load: loadActivity,
+}: {
+  games: Game[];
+  running: Map<number, number>;
+  onOpen: (g: Game) => void;
+  load: LoadActivity;
+}) {
   const [data, setData] = useState<ActivityData | null>(null);
   const runningKey = [...running.keys()].join(",");
   // Enough history for a long streak (from midnight, so it's stable through the day).
@@ -568,8 +622,7 @@ function ThisWeek({ games, running, onOpen }: { games: Game[]; running: Map<numb
   useEffect(() => {
     let live = true;
     const load = () =>
-      api
-        .activity(since)
+      loadActivity(since)
         .then((d) => live && setData(d))
         .catch(() => {});
     load();
@@ -578,7 +631,7 @@ function ThisWeek({ games, running, onOpen }: { games: Game[]; running: Map<numb
       live = false;
       if (timer) clearInterval(timer);
     };
-  }, [since, runningKey]);
+  }, [since, runningKey, loadActivity]);
 
   const byId = useMemo(() => new Map(games.map((g) => [g.id, g])), [games]);
 
