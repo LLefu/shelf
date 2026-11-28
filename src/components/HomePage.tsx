@@ -155,21 +155,21 @@ function LibraryStats({ games, onLibrary }: { games: Game[]; onLibrary: (t: Libr
           label="Total playtime"
           value={formatHours(s.minutes * 60)}
           sub="all stores together"
-          onClick={() => onLibrary("most-played")}
+          onClick={s.minutes > 0 ? () => onLibrary("most-played") : undefined}
           hint="Your library, most played first"
         />
         <Tile
           label="Games"
           value={games.length.toLocaleString()}
           sub={`${s.installed} installed`}
-          onClick={() => onLibrary("all")}
+          onClick={games.length > 0 ? () => onLibrary("all") : undefined}
           hint="All your games"
         />
         <Tile
           label="Never played"
           value={s.never.toLocaleString()}
           sub={`${pct}% of your library`}
-          onClick={() => onLibrary("never-played")}
+          onClick={s.never > 0 ? () => onLibrary("never-played") : undefined}
           hint="The games you haven't played yet"
         />
         {s.withAch > 0 && (
@@ -603,9 +603,9 @@ function ActivityChart({
           {buckets.map((b, i) => (
             <div
               key={b.start.getTime()}
-              className={`chart-slot${hover === i ? " hover" : ""}${selected === i ? " selected" : ""}`}
-              onClick={() => setSelected(selected === i ? null : i)}
-              onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), setSelected(selected === i ? null : i))}
+              className={`chart-slot${hover === i ? " hover" : ""}${selected === i ? " selected" : ""}${b.seconds > 0 ? "" : " empty"}`}
+              onClick={() => b.seconds > 0 && setSelected(selected === i ? null : i)}
+              onKeyDown={(e) => b.seconds > 0 && (e.key === "Enter" || e.key === " ") && (e.preventDefault(), setSelected(selected === i ? null : i))}
               tabIndex={0}
               aria-label={`${b.name}: ${b.seconds ? formatHours(b.seconds) : "nothing played"}`}
               onPointerEnter={(e) => show(i, e.currentTarget)}
@@ -758,8 +758,8 @@ function Heatmap({
               return (
                 <span
                   key={hour}
-                  className={`heat-cell${hover?.day === day && hover.hour === hour ? " hover" : ""}${selected?.day === day && selected.hour === hour ? " selected" : ""}`}
-                  onClick={() => setSelected(selected?.day === day && selected.hour === hour ? null : { day, hour })}
+                  className={`heat-cell${hover?.day === day && hover.hour === hour ? " hover" : ""}${selected?.day === day && selected.hour === hour ? " selected" : ""}${seconds > 0 ? "" : " empty"}`}
+                  onClick={() => seconds > 0 && setSelected(selected?.day === day && selected.hour === hour ? null : { day, hour })}
                   style={i >= 0 ? { background: `rgb(139 108 255 / ${HEAT_STEPS[i]})` } : undefined}
                   aria-label={`${WEEKDAYS[day]}, ${hourName(hour)}: ${seconds ? formatHours(seconds) : "nothing"}`}
                   onPointerEnter={(e) => {

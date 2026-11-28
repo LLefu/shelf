@@ -2920,6 +2920,11 @@ button.ranked-row:hover {
 .heat-cell {
   cursor: pointer;
 }
+/* Nothing played there: the tooltip still says so, but there's nothing to click. */
+.chart-slot.empty,
+.heat-cell.empty {
+  cursor: default;
+}
 .chart-slot.selected {
   background: rgb(139 108 255 / 0.1);
 }

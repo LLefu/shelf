@@ -126,7 +126,12 @@ export function GameDetail(props: Props) {
           game={game}
           running={running}
           sessions={sessions}
-          onShowSessions={() => sessionsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
+          // Only clickable when there are sessions to scroll to.
+          onShowSessions={
+            sessions && sessions.count > 0
+              ? () => sessionsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+              : undefined
+          }
           onOpenAchievements={
             game.sources.some((s) => s.store === "steam" && !s.variant)
               ? () => api.openAchievements(game.id).catch(props.onError)
@@ -262,7 +267,7 @@ function Stats({
   game: Game;
   running: boolean;
   sessions: GameSessions | null;
-  onShowSessions: () => void;
+  onShowSessions?: () => void;
   onOpenAchievements?: () => void;
 }) {
   const a = game.achievements;
