@@ -2435,15 +2435,15 @@ button.ranked-row:hover .ranked-bar {
 }
 
 
-/* This week: the total and facts on top, a bar per day across the card below. */
+/* This week: the total and facts on top; below, a bar per day (split by game) beside the games. */
 .week-body {
   display: flex;
-  flex-direction: column;
-  gap: 16px;
-  margin-top: 10px;
+  gap: 24px;
+  margin-top: 16px;
   flex: 1;
 }
 .week-figures {
+  margin-top: 10px;
   display: grid;
   grid-template-columns: auto 1fr;
   align-items: end;
@@ -2476,7 +2476,8 @@ button.ranked-row:hover .ranked-bar {
   flex: 1;
   display: flex;
   gap: 6px;
-  min-height: 110px;
+  min-height: 130px;
+  max-width: 420px;
 }
 .week-day {
   flex: 1;
@@ -2493,10 +2494,101 @@ button.ranked-row:hover .ranked-bar {
   justify-content: center;
   border-bottom: 1px solid #3a3f4d;
 }
-.week-bar {
-  width: min(18px, 100%);
+/* One bar per day: a segment per game, bottom up, with a 2px gap between segments. */
+.week-stack {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 2px;
+  width: min(20px, 100%);
+}
+.week-stack span {
+  min-height: 2px;
+}
+.week-stack span:last-child {
   border-radius: 4px 4px 0 0;
-  background: var(--accent);
+}
+.week-games {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.week-game {
+  display: grid;
+  grid-template-columns: 3px 30px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  font-size: 13px;
+}
+.week-game:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.week-key {
+  width: 3px;
+  height: 22px;
+  border-radius: 2px;
+}
+/* A square crop of the game's cover. */
+.week-icon {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg-hover);
+}
+.week-icon .cover-placeholder span {
+  display: none;
+}
+.week-game-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.week-game-time {
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.week-more {
+  padding: 4px 6px 0 49px;
+}
+
+/* View library: the call to action at the end of the library stats. */
+.stat.library-cta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-color: transparent;
+  background: linear-gradient(135deg, var(--accent), #6a4ce2);
+  color: white;
+  text-align: left;
+  transition: filter 0.15s, transform 0.15s;
+}
+.stat.library-cta:hover {
+  filter: brightness(1.1);
+}
+.stat.library-cta:active {
+  transform: scale(0.99);
+}
+.library-cta-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.library-cta-title {
+  font-size: 18px;
+  font-weight: 650;
+}
+.library-cta-sub {
+  font-size: 12px;
+  opacity: 0.85;
 }
 .week-label {
   font-size: 11px;

@@ -491,7 +491,7 @@ export default function App() {
             </div>
           </header>
           <section className="grid-scroll">
-            <HomePage games={games} running={running} onOpen={openGame} onLaunch={launch} />
+            <HomePage games={games} running={running} onOpen={openGame} onLaunch={launch} onViewLibrary={() => setView({ kind: "all" })} />
           </section>
         </main>
       ) : (

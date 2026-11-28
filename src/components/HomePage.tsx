@@ -13,6 +13,8 @@ interface Props {
   onOpen: (game: Game) => void;
   /** Plays or installs; (x, y) is where to ask which store when several can install it. */
   onLaunch: (game: Game, x?: number, y?: number) => void;
+  /** Goes to the full library (All games). */
+  onViewLibrary: () => void;
 }
 
 /**
@@ -20,15 +22,15 @@ interface Props {
  * played and nearly finished games, then your activity in a chosen period (from Shelf's own
  * session tracking). Uses the full width; pairs stack on narrow windows.
  */
-export function HomePage({ games, running, onOpen, onLaunch }: Props) {
+export function HomePage({ games, running, onOpen, onLaunch, onViewLibrary }: Props) {
   return (
     <div className="home">
       <ContinuePlaying games={games} running={running} onOpen={onOpen} onLaunch={onLaunch} />
       <div className="home-pair">
-        <ThisWeek running={running} />
+        <ThisWeek games={games} running={running} onOpen={onOpen} />
         <NewInLibrary games={games} onOpen={onOpen} />
       </div>
-      <LibraryStats games={games} />
+      <LibraryStats games={games} onViewLibrary={onViewLibrary} />
       <div className="home-pair">
         <MostPlayed games={games} onOpen={onOpen} />
         <AlmostDone games={games} onOpen={onOpen} />
@@ -40,7 +42,7 @@ export function HomePage({ games, running, onOpen, onLaunch }: Props) {
 
 // ---------- continue playing ----------
 
-function ContinuePlaying({ games, running, onOpen, onLaunch }: Props) {
+function ContinuePlaying({ games, running, onOpen, onLaunch }: Omit<Props, "onViewLibrary">) {
   const recent = useMemo(
     () =>
       games
@@ -96,7 +98,7 @@ function ContinuePlaying({ games, running, onOpen, onLaunch }: Props) {
 
 // ---------- library at a glance ----------
 
-function LibraryStats({ games }: { games: Game[] }) {
+function LibraryStats({ games, onViewLibrary }: { games: Game[]; onViewLibrary: () => void }) {
   const s = useMemo(() => {
     const minutes = games.reduce((sum, g) => sum + g.playtimeMinutes, 0);
     const installed = games.filter((g) => g.installed).length;
@@ -117,6 +119,13 @@ function LibraryStats({ games }: { games: Game[] }) {
         {s.withAch > 0 && (
           <Tile label="Achievements" value={s.unlocked.toLocaleString()} sub={`${s.perfect} ${s.perfect === 1 ? "game" : "games"} at 100%`} />
         )}
+        <button className="stat library-cta" onClick={onViewLibrary}>
+          <span className="library-cta-text">
+            <span className="library-cta-title">View library</span>
+            <span className="library-cta-sub">All {games.length.toLocaleString()} games</span>
+          </span>
+          <Icon name="arrow" size={22} />
+        </button>
       </div>
     </section>
   );
@@ -515,24 +524,38 @@ function weekStart(weeksAgo: number): Date {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7) - 7 * weeksAgo);
 }
 
-/** Seconds played per local day, keyed by midnight (ms). Sessions past midnight count for both days. */
-function secondsPerDay(sessions: ActivityData["sessions"], since: number): Map<number, number> {
-  const out = new Map<number, number>();
+/** Seconds played per local day and game, keyed by midnight (ms). Sessions past midnight count for both days. */
+function secondsPerDay(sessions: ActivityData["sessions"], since: number): Map<number, Map<number, number>> {
+  const out = new Map<number, Map<number, number>>();
   for (const s of sessions) {
     for (let t = Math.max(s.startedAt, since); t < s.endedAt; ) {
       const d = new Date(t * 1000);
       const midnight = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
       const next = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime() / 1000;
       const to = Math.min(s.endedAt, next);
-      out.set(midnight, (out.get(midnight) ?? 0) + to - t);
+      const day = out.get(midnight) ?? new Map<number, number>();
+      day.set(s.gameId, (day.get(s.gameId) ?? 0) + to - t);
+      out.set(midnight, day);
       t = to;
     }
   }
   return out;
 }
 
-/** This week against last week, your streak of days played, and a bar per day of this week. */
-function ThisWeek({ running }: { running: Map<number, number> }) {
+const sum = (m: Map<number, number> | undefined) => (m ? [...m.values()].reduce((a, b) => a + b, 0) : 0);
+
+/**
+ * Colors for the week's games: the four with the most time this week, in this fixed order (checked
+ * for color-blind separation on the card surface); everything else is "Other".
+ */
+const WEEK_COLORS = ["#338ced", "#e76624", "#00a888", "#d28e05"];
+const OTHER_COLOR = "#5f6675";
+
+/**
+ * This week against last week, days played and your streak; a bar per day split by game, and the
+ * games you played this week (cover, color, time).
+ */
+function ThisWeek({ games, running, onOpen }: { games: Game[]; running: Map<number, number>; onOpen: (g: Game) => void }) {
   const [data, setData] = useState<ActivityData | null>(null);
   const runningKey = [...running.keys()].join(",");
   // Enough history for a long streak (from midnight, so it's stable through the day).
@@ -557,29 +580,37 @@ function ThisWeek({ running }: { running: Map<number, number> }) {
     };
   }, [since, runningKey]);
 
+  const byId = useMemo(() => new Map(games.map((g) => [g.id, g])), [games]);
+
   const w = useMemo(() => {
     const days = secondsPerDay(data?.sessions ?? [], since);
     const thisStart = weekStart(0);
     const lastStart = weekStart(1);
+    const dayAt = (start: Date, i: number) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
     const week = Array.from({ length: 7 }, (_, i) => {
-      const d = new Date(thisStart.getFullYear(), thisStart.getMonth(), thisStart.getDate() + i);
-      return { date: d, seconds: days.get(d.getTime()) ?? 0 };
+      const date = dayAt(thisStart, i);
+      const perGame = days.get(date.getTime()) ?? new Map<number, number>();
+      return { date, perGame, seconds: sum(perGame) };
     });
     let last = 0;
-    for (let i = 0; i < 7; i++) {
-      last += days.get(new Date(lastStart.getFullYear(), lastStart.getMonth(), lastStart.getDate() + i).getTime()) ?? 0;
-    }
+    for (let i = 0; i < 7; i++) last += sum(days.get(dayAt(lastStart, i).getTime()));
+
+    // The week's games, most time first; the top four get a color each.
+    const perGame = new Map<number, number>();
+    for (const d of week) for (const [id, s] of d.perGame) perGame.set(id, (perGame.get(id) ?? 0) + s);
+    const ranked = [...perGame.entries()].sort((a, b) => b[1] - a[1]);
+    const colorOf = new Map(ranked.slice(0, WEEK_COLORS.length).map(([id], i) => [id, WEEK_COLORS[i]]));
+
     // Days in a row up to today; not having played yet today doesn't break it.
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     let streak = 0;
-    for (let i = (days.get(today.getTime()) ?? 0) > 0 ? 0 : 1; i < 400; i++) {
-      const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i).getTime();
-      if ((days.get(d) ?? 0) <= 0) break;
+    for (let i = sum(days.get(today.getTime())) > 0 ? 0 : 1; i < 400; i++) {
+      if (sum(days.get(dayAt(today, -i).getTime())) <= 0) break;
       streak++;
     }
-    const total = week.reduce((sum, d) => sum + d.seconds, 0);
-    return { week, total, last, streak, daysPlayed: week.filter((d) => d.seconds > 0).length };
+    const total = week.reduce((s, d) => s + d.seconds, 0);
+    return { week, total, last, streak, ranked, colorOf, daysPlayed: week.filter((d) => d.seconds > 0).length };
   }, [data, since]);
 
   const diff = w.total - w.last;
@@ -591,36 +622,80 @@ function ThisWeek({ running }: { running: Map<number, number> }) {
         : `${formatHours(Math.abs(diff))} ${diff > 0 ? "more" : "less"} than last week`;
   const max = Math.max(...w.week.map((d) => d.seconds), 1);
   const todayIndex = (new Date().getDay() + 6) % 7;
+  const colorFor = (id: number) => w.colorOf.get(id) ?? OTHER_COLOR;
+
+  // Segments per day: the colored games in their fixed order, then everything else as one "Other".
+  const segments = (perGame: Map<number, number>) => {
+    const out: { key: string; color: string; seconds: number }[] = [];
+    let other = 0;
+    for (const [id, s] of [...perGame.entries()].sort((a, b) => (w.colorOf.has(a[0]) ? WEEK_COLORS.indexOf(colorFor(a[0])) : 99) - (w.colorOf.has(b[0]) ? WEEK_COLORS.indexOf(colorFor(b[0])) : 99))) {
+      if (w.colorOf.has(id)) out.push({ key: String(id), color: colorFor(id), seconds: s });
+      else other += s;
+    }
+    if (other > 0) out.push({ key: "other", color: OTHER_COLOR, seconds: other });
+    return out;
+  };
+  const dayTitle = (d: (typeof w.week)[number]) =>
+    [
+      `${d.date.toLocaleDateString(undefined, { weekday: "long" })}: ${d.seconds ? formatHours(d.seconds) : "nothing played"}`,
+      ...[...d.perGame.entries()].sort((a, b) => b[1] - a[1]).map(([id, s]) => `${byId.get(id)?.title ?? "Removed game"}: ${formatHours(s)}`),
+    ].join("\n");
+
+  const shown = w.ranked.slice(0, 5);
+  const more = w.ranked.length - shown.length;
 
   return (
     <section className="card home-card week-card">
       <h2 className="home-card-title">This week</h2>
-      <div className="week-body">
-        <div className="week-figures">
-          <div className="week-total">{w.total ? formatHours(w.total) : "0 h"}</div>
-          <div className="muted small">{compare}</div>
-          <div className="week-facts">
-            <span>
-              <strong>{w.daysPlayed}</strong> of 7 days played
-            </span>
-            <span>
-              <strong>{w.streak}</strong> {w.streak === 1 ? "day" : "days"} in a row
-            </span>
-          </div>
+      <div className="week-figures">
+        <div className="week-total">{w.total ? formatHours(w.total) : "0 h"}</div>
+        <div className="muted small">{compare}</div>
+        <div className="week-facts">
+          <span>
+            <strong>{w.daysPlayed}</strong> of 7 days played
+          </span>
+          <span>
+            <strong>{w.streak}</strong> {w.streak === 1 ? "day" : "days"} in a row
+          </span>
         </div>
-        <div className="week-bars" aria-label="Time played per day this week">
+      </div>
+      <div className="week-body">
+        <div className="week-bars" aria-label="Time played per day this week, split by game">
           {w.week.map((d, i) => (
-            <div
-              key={i}
-              className={`week-day${i === todayIndex ? " today" : ""}${i > todayIndex ? " future" : ""}`}
-              title={`${d.date.toLocaleDateString(undefined, { weekday: "long" })}: ${d.seconds ? formatHours(d.seconds) : "nothing"}`}
-            >
+            <div key={i} className={`week-day${i === todayIndex ? " today" : ""}${i > todayIndex ? " future" : ""}`} title={dayTitle(d)}>
               <span className="week-bar-slot">
-                {d.seconds > 0 && <span className="week-bar" style={{ height: `${Math.max(6, (100 * d.seconds) / max)}%` }} />}
+                {d.seconds > 0 && (
+                  <span className="week-stack" style={{ height: `${Math.max(6, (100 * d.seconds) / max)}%` }}>
+                    {segments(d.perGame).map((seg) => (
+                      <span key={seg.key} style={{ flexGrow: seg.seconds, background: seg.color }} />
+                    ))}
+                  </span>
+                )}
               </span>
               <span className="week-label">{d.date.toLocaleDateString(undefined, { weekday: "narrow" })}</span>
             </div>
           ))}
+        </div>
+        <div className="week-games">
+          {shown.length === 0 && <p className="muted small">No games played yet this week.</p>}
+          {shown.map(([id, seconds]) => {
+            const g = byId.get(id);
+            return (
+              <button key={id} className="week-game" onClick={() => g && onOpen(g)} disabled={!g}>
+                <span className="week-key" style={{ background: colorFor(id) }} />
+                <span className="week-icon">
+                  <Cover path={g?.coverPath ?? null} title={g?.title ?? "?"} />
+                </span>
+                <span className="week-game-name">{g?.title ?? "Removed game"}</span>
+                <span className="week-game-time">{formatHours(seconds)}</span>
+              </button>
+            );
+          })}
+          {more > 0 && (
+            <span className="muted small week-more">
+              and {more} more {more === 1 ? "game" : "games"}
+            </span>
+          )}
         </div>
       </div>
     </section>
