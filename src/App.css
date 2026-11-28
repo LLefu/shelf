@@ -2436,37 +2436,3 @@ button.ranked-row:hover .ranked-bar {
   font-variant-numeric: tabular-nums;
 }
 
-/* Backlog pick. */
-.pick {
-  display: flex;
-  gap: 16px;
-  align-items: flex-start;
-}
-.pick-cover {
-  position: relative;
-  width: 92px;
-  aspect-ratio: 2 / 3;
-  border-radius: 6px;
-  overflow: hidden;
-  flex-shrink: 0;
-  cursor: pointer;
-  box-shadow: 0 4px 14px rgb(0 0 0 / 0.35);
-}
-.pick-info {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-.pick-info h3 {
-  margin: 0;
-  font-size: 16px;
-}
-.pick-stores {
-  display: flex;
-  gap: 6px;
-  color: var(--text-dim);
-}
-.pick .row {
-  flex-wrap: wrap;
-}

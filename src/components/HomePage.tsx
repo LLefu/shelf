@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
-import { STORES, STORE_ORDER, formatLastPlayed, formatPlaytime } from "../stores";
-import type { ActivityData, Game, StoreId } from "../types";
+import { formatLastPlayed, formatPlaytime } from "../stores";
+import type { ActivityData, Game } from "../types";
 import { Cover } from "./Cover";
 import { Icon } from "./Icon";
-import { StoreIcon } from "./StoreIcon";
 
 interface Props {
   games: Game[];
@@ -16,8 +15,8 @@ interface Props {
 }
 
 /**
- * The home page: what you played last, your library at a glance, all-time charts, then your
- * activity in a chosen period (from Shelf's own session tracking) and a few things to play next.
+ * The home page: what you played last, your library at a glance, most played and nearly finished
+ * games, then your activity in a chosen period (from Shelf's own session tracking).
  */
 export function HomePage({ games, running, onOpen, onLaunch }: Props) {
   return (
@@ -26,13 +25,9 @@ export function HomePage({ games, running, onOpen, onLaunch }: Props) {
       <LibraryStats games={games} />
       <div className="home-pair">
         <MostPlayed games={games} onOpen={onOpen} />
-        <PlaytimeByStore games={games} />
+        <AlmostDone games={games} onOpen={onOpen} />
       </div>
       <Activity games={games} running={running} onOpen={onOpen} />
-      <div className="home-pair">
-        <AlmostDone games={games} onOpen={onOpen} />
-        <Backlog games={games} onOpen={onOpen} onLaunch={onLaunch} />
-      </div>
     </div>
   );
 }
@@ -184,35 +179,6 @@ function MostPlayed({ games, onOpen }: { games: Game[]; onOpen: (g: Game) => voi
       <h2 className="home-card-title">Most played</h2>
       <p className="muted small">All time, every store together</p>
       <RankedBars bars={bars} empty="Nothing played yet." />
-    </section>
-  );
-}
-
-function PlaytimeByStore({ games }: { games: Game[] }) {
-  const bars = useMemo(() => {
-    const minutes = new Map<StoreId, number>();
-    const counts = new Map<StoreId, number>();
-    for (const g of games) {
-      for (const s of g.sources) {
-        minutes.set(s.store, (minutes.get(s.store) ?? 0) + s.playtimeMinutes);
-        if (!s.variant) counts.set(s.store, (counts.get(s.store) ?? 0) + 1);
-      }
-    }
-    return STORE_ORDER.filter((s) => (minutes.get(s) ?? 0) > 0)
-      .map((s) => ({
-        key: s,
-        label: STORES[s].name,
-        value: minutes.get(s)!,
-        display: formatPlaytime(minutes.get(s)!),
-        icon: <StoreIcon store={s} size={14} />,
-      }))
-      .sort((a, b) => b.value - a.value);
-  }, [games]);
-  return (
-    <section className="card home-card">
-      <h2 className="home-card-title">Playtime by store</h2>
-      <p className="muted small">What each store reports, plus what Shelf tracked</p>
-      <RankedBars bars={bars} empty="No playtime yet." />
     </section>
   );
 }
@@ -491,66 +457,6 @@ function AlmostDone({ games, onOpen }: { games: Game[]; onOpen: (g: Game) => voi
             </button>
           ))}
         </div>
-      )}
-    </section>
-  );
-}
-
-// ---------- backlog ----------
-
-function Backlog({ games, onOpen, onLaunch }: { games: Game[]; onOpen: (g: Game) => void; onLaunch: Props["onLaunch"] }) {
-  const unplayed = useMemo(() => games.filter((g) => g.installed && g.playtimeMinutes <= 0 && !g.lastPlayed), [games]);
-  const [pickId, setPickId] = useState<number | null>(null);
-  const pick = unplayed.find((g) => g.id === pickId) ?? null;
-
-  const another = () => {
-    const others = unplayed.filter((g) => g.id !== pickId);
-    if (others.length) setPickId(others[Math.floor(Math.random() * others.length)].id);
-  };
-
-  return (
-    <section className="card home-card">
-      <h2 className="home-card-title">From your backlog</h2>
-      <p className="muted small">
-        {unplayed.length
-          ? `${unplayed.length} installed ${unplayed.length === 1 ? "game" : "games"} you haven't played yet`
-          : "Every installed game has been played. Nice."}
-      </p>
-      {pick ? (
-        <div className="pick">
-          <div className="pick-cover" onClick={() => onOpen(pick)}>
-            <Cover path={pick.coverPath} title={pick.title} />
-          </div>
-          <div className="pick-info">
-            <h3>{pick.title}</h3>
-            <div className="pick-stores">
-              {[...new Set(pick.sources.filter((s) => !s.variant).map((s) => s.store))].map((s) => (
-                <StoreIcon key={s} store={s} size={14} />
-              ))}
-            </div>
-            <div className="row">
-              <button className="btn primary small" onClick={() => onLaunch(pick)}>
-                <Icon name="play" size={12} /> Play
-              </button>
-              <button className="btn small" onClick={() => onOpen(pick)}>
-                Details
-              </button>
-              {unplayed.length > 1 && (
-                <button className="btn ghost small" onClick={another}>
-                  Another
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      ) : (
-        unplayed.length > 0 && (
-          <div className="row">
-            <button className="btn primary small" onClick={another}>
-              Pick for me
-            </button>
-          </div>
-        )
       )}
     </section>
   );
