@@ -2,6 +2,12 @@ import { Fragment } from "react";
 import { STORES } from "../stores";
 import type { Game, StoreId, StoreStatus } from "../types";
 
+/**
+ * Battle.net asks for your password again after about a day, so its expired sign-in isn't worth a
+ * banner: its games stay, and Settings offers a refresh.
+ */
+const QUIET_EXPIRY: StoreId[] = ["battlenet"];
+
 /** Stores that still show installed games without a sign-in (the others show nothing at all). */
 const INSTALLED_WITHOUT_SIGN_IN: StoreId[] = ["steam", "gog", "ubisoft", "battlenet"];
 
@@ -16,7 +22,7 @@ interface Props {
  * show installed games because you're not signed in. Hidden when nothing needs attention.
  */
 export function SignInBanner({ statuses, games, onSignIn }: Props) {
-  const expired = statuses.filter((s) => s.signInProblem).map((s) => s.store);
+  const expired = statuses.filter((s) => s.signInProblem && !QUIET_EXPIRY.includes(s.store)).map((s) => s.store);
   const installedOnly = statuses
     .filter((s) => !s.signedIn && INSTALLED_WITHOUT_SIGN_IN.includes(s.store))
     .map((s) => s.store)

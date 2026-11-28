@@ -7,6 +7,9 @@ Write new changes under **Unreleased**; `npm run release <version>` moves them i
 
 ## [Unreleased]
 
+### Changed
+- An expired **Battle.net** sign-in no longer shows in the library banner. Battle.net asks for your password again after about a day; your games stay and installed ones keep working. Settings shows when the game list was last updated, with a button to refresh it.
+
 ## [0.1.0] - 2026-11-27
 
 The first release: one library for every game you own.

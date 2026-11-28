@@ -145,6 +145,8 @@ export interface StoreStatus {
   signedIn: boolean;
   /** The last sync couldn't use the sign-in (expired): it needs to be redone. */
   signInProblem: boolean;
+  /** When the game list was last fetched (unix seconds); only kept for Battle.net. */
+  listUpdatedAt: number | null;
 }
 
 /** Store info for a game's detail page (looked up once, then saved). */

@@ -5,7 +5,8 @@ import { api, errorMessage } from "../api";
 import { Icon } from "./Icon";
 import { SteamLoginDialog } from "./SteamLoginDialog";
 import { StoreIcon } from "./StoreIcon";
-import type { AccountStore, SteamSettings } from "../types";
+import { formatLastPlayed } from "../stores";
+import type { AccountStore, SteamSettings, StoreStatus } from "../types";
 import { RELEASES_URL, type Updater } from "../updater";
 
 interface Props {
@@ -289,6 +290,8 @@ const ACCOUNT_INFO: Record<AccountStore, { name: string; signedOut: string; sign
 /** Sign-in card for stores that use their own login page (Epic, GOG, EA, Ubisoft, Battle.net). */
 function StoreAccountCard({ store }: { store: AccountStore }) {
   const [account, setAccount] = useState<string | null | undefined>(undefined);
+  /** Whether the sign-in expired, and (Battle.net) when the game list was last fetched. */
+  const [storeState, setStoreState] = useState<StoreStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const info = ACCOUNT_INFO[store];
@@ -307,6 +310,21 @@ function StoreAccountCard({ store }: { store: AccountStore }) {
         }),
     [store],
   );
+
+  useEffect(() => {
+    const loadState = () =>
+      api
+        .getStoreStatus()
+        .then((all) => setStoreState(all.find((s) => s.store === store) ?? null))
+        .catch(() => {});
+    loadState();
+    const unlistenSync = listen("sync-finished", loadState);
+    const unlistenAccounts = listen("accounts-changed", loadState);
+    return () => {
+      unlistenSync.then((f) => f());
+      unlistenAccounts.then((f) => f());
+    };
+  }, [store]);
 
   useEffect(() => {
     refreshAccount();
@@ -347,6 +365,13 @@ function StoreAccountCard({ store }: { store: AccountStore }) {
     }
   };
 
+  const expired = storeState?.signInProblem ?? false;
+  const updated = storeState?.listUpdatedAt;
+  const expiredText =
+    store === "battlenet"
+      ? `Battle.net asks for your password again after about a day. Your games stay in Shelf and installed ones keep working; sign in only to pick up new games${updated ? ` (list last updated ${formatLastPlayed(updated).toLowerCase()})` : ""}.`
+      : "Your sign-in expired. Sign in again to keep your games up to date.";
+
   return (
     <section className="card">
       <header className="card-head">
@@ -355,12 +380,23 @@ function StoreAccountCard({ store }: { store: AccountStore }) {
         </span>
         <div>
           <h2>{info.name}</h2>
-          <p className="muted">{account ? `Signed in${account !== "Signed in" ? ` as ${account}` : ""}` : "Not signed in"}</p>
+          <p className="muted">
+            {account && expired ? "Sign-in expired" : account ? `Signed in${account !== "Signed in" ? ` as ${account}` : ""}` : "Not signed in"}
+          </p>
         </div>
       </header>
       <div className="signin-row">
-        <p className="muted small">{account ? info.signedIn : info.signedOut}</p>
-        {account ? (
+        <p className="muted small">{account && expired ? expiredText : account ? info.signedIn : info.signedOut}</p>
+        {account && expired ? (
+          <div className="row">
+            <button className="btn ghost" onClick={signOut} disabled={busy}>
+              Sign out
+            </button>
+            <button className="btn primary" onClick={signIn} disabled={busy}>
+              {busy ? "Waiting for sign-in…" : "Sign in to refresh"}
+            </button>
+          </div>
+        ) : account ? (
           <button className="btn ghost" onClick={signOut} disabled={busy}>
             Sign out
           </button>

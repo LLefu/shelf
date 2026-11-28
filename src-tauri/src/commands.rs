@@ -383,12 +383,16 @@ pub struct StoreStatus {
     pub signed_in: bool,
     /// The last sync couldn't use the sign-in (expired or refused): it needs to be redone.
     pub sign_in_problem: bool,
+    /// When the store's game list was last fetched (unix seconds); only kept for Battle.net,
+    /// whose sign-in expires after about a day.
+    pub list_updated_at: Option<i64>,
 }
 
 /// Sign-in state of every store Shelf can sign in to.
 #[tauri::command]
 pub fn get_store_status(state: State<AppState>) -> Result<Vec<StoreStatus>> {
     let problems = state.sign_in_problems().clone();
+    let battlenet_list = library::get_setting(&state.conn(), crate::sync::LIST_UPDATED_BATTLENET)?.and_then(|v| v.parse().ok());
     let stores: [(&str, bool); 6] = [
         ("steam", steam_web::is_signed_in()?),
         ("epic", epic::is_signed_in()?),
@@ -403,6 +407,7 @@ pub fn get_store_status(state: State<AppState>) -> Result<Vec<StoreStatus>> {
             store: store.into(),
             signed_in,
             sign_in_problem: signed_in && problems.contains_key(store),
+            list_updated_at: if store == "battlenet" { battlenet_list } else { None },
         })
         .collect())
 }

@@ -243,10 +243,18 @@ async fn sync_ubisoft(state: &AppState) -> Result<(usize, usize)> {
 }
 
 /// Battle.net: games on the account (when signed in) + installed games. Unchanged on errors.
+/// Setting: when the Battle.net game list was last fetched (unix seconds).
+pub const LIST_UPDATED_BATTLENET: &str = "battlenet.listUpdatedAt";
+
 async fn sync_battlenet(state: &AppState) -> Result<(usize, usize)> {
     let installed = tauri::async_runtime::spawn_blocking(battlenet::installed).await.map_err(|e| Error(e.to_string()))?;
-    let owned = battlenet::owned_games().await?.unwrap_or_default();
-    let entries = classify_entries(battlenet::entries(&owned, installed));
+    let owned = battlenet::owned_games().await?;
+    if owned.is_some() {
+        // Battle.net wants your password again after about a day, so the list is often older than
+        // the last sync; Settings shows when it was last fetched.
+        library::set_setting(&state.conn(), LIST_UPDATED_BATTLENET, &now().to_string())?;
+    }
+    let entries = classify_entries(battlenet::entries(&owned.unwrap_or_default(), installed));
     library::apply_store(&mut state.conn(), "battlenet", &entries, &state.covers_dir)
 }
 
