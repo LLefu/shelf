@@ -132,6 +132,11 @@ CREATE TABLE game_details (
 r#"
 ALTER TABLE game_details ADD COLUMN art_done INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE game_details ADD COLUMN metacritic_url TEXT;
+"#,
+// 10: details saved before 9 have a Metacritic score but no link: look them up again when their
+// page opens.
+r#"
+UPDATE game_details SET art_done = 0 WHERE metacritic IS NOT NULL AND metacritic_url IS NULL;
 "#];
 
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
