@@ -2517,7 +2517,7 @@ button.ranked-row:hover .ranked-bar {
 }
 .week-game {
   display: grid;
-  grid-template-columns: 3px 30px minmax(0, 1fr) auto;
+  grid-template-columns: 3px 26px minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
   padding: 4px 6px;
@@ -2532,15 +2532,15 @@ button.ranked-row:hover .ranked-bar {
 }
 .week-key {
   width: 3px;
-  height: 22px;
+  height: 28px;
   border-radius: 2px;
 }
-/* A square crop of the game's cover. */
+/* The game's cover, small, in its own 2:3 shape. */
 .week-icon {
   position: relative;
-  width: 30px;
-  height: 30px;
-  border-radius: 6px;
+  width: 26px;
+  aspect-ratio: 2 / 3;
+  border-radius: 4px;
   overflow: hidden;
   background: var(--bg-hover);
 }
@@ -2557,7 +2557,7 @@ button.ranked-row:hover .ranked-bar {
   font-variant-numeric: tabular-nums;
 }
 .week-more {
-  padding: 4px 6px 0 49px;
+  padding: 4px 6px 0 45px;
 }
 
 /* View library: the call to action at the end of the library stats. */
