@@ -133,7 +133,7 @@ export function Sidebar(props: Props) {
         quitStates={props.quitStates}
       />
 
-      <UpdateCard updater={props.updater} onOpen={props.onOpenUpdate} />
+      <UpdateCard updater={props.updater} gameRunning={running.size > 0} onOpen={props.onOpenUpdate} />
 
       <div className="sidebar-footer">
         <button className={`nav-item${view.kind === "settings" ? " active" : ""}`} onClick={() => onView({ kind: "settings" })}>

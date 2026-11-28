@@ -8,7 +8,8 @@ import { SteamLoginDialog } from "./SteamLoginDialog";
 import { StoreIcon } from "./StoreIcon";
 import { formatLastPlayed } from "../stores";
 import type { AccountStore, SteamSettings, StoreAccounts, StoreId, StoreStatus } from "../types";
-import { RELEASES_URL, type Updater } from "../updater";
+import type { Updater } from "../updater";
+import { ReleaseNotesDialog } from "./UpdateDialog";
 
 interface Props {
   syncing: boolean;
@@ -465,6 +466,7 @@ function SgdbCard() {
 /** Version, update check and release notes. */
 function AboutCard({ updater, onOpenUpdate }: { updater: Updater; onOpenUpdate: () => void }) {
   const s = updater.status;
+  const [notesOpen, setNotesOpen] = useState(false);
   return (
     <section className="card">
       <CardHead icon="download" title="About Shelf" sub={updater.version ? `Version ${updater.version}` : " "} />
@@ -483,10 +485,11 @@ function AboutCard({ updater, onOpenUpdate }: { updater: Updater; onOpenUpdate: 
             {s.kind === "checking" ? "Checking…" : "Check for updates"}
           </button>
         )}
-        <button className="btn ghost small" onClick={() => openUrl(RELEASES_URL)}>
+        <button className="btn ghost small" onClick={() => setNotesOpen(true)}>
           Release notes
         </button>
       </div>
+      {notesOpen && <ReleaseNotesDialog onClose={() => setNotesOpen(false)} />}
     </section>
   );
 }

@@ -4,9 +4,6 @@ import { check, type Update } from "@tauri-apps/plugin-updater";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "./api";
 
-/** Every release with its changelog. */
-export const RELEASES_URL = "https://github.com/LLefu/shelf/releases";
-
 /** First automatic check this long after startup (the library sync goes first), then every few hours. */
 const FIRST_CHECK_MS = 20_000;
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;

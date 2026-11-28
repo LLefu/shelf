@@ -2013,19 +2013,41 @@ select {
 
 .update-card {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: 10px;
   margin: 0 10px 10px;
-  padding: 10px 12px;
+  padding: 12px;
   border: 1px solid rgb(139 108 255 / 0.35);
   border-radius: var(--radius);
   background: rgb(139 108 255 / 0.1);
-  text-align: left;
-  transition: background 0.12s, border-color 0.12s;
 }
-.update-card:hover {
-  background: rgb(139 108 255 / 0.18);
-  border-color: rgb(139 108 255 / 0.55);
+.update-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.update-actions {
+  display: flex;
+  gap: 6px;
+}
+.update-actions .btn {
+  flex: 1;
+}
+
+/* Release notes: one section per version. */
+.release + .release {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+}
+.release-title {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 650;
+}
+.release-title .muted {
+  font-weight: 400;
+  font-size: 13px;
 }
 .update-icon {
   display: grid;
