@@ -2604,7 +2604,19 @@ button.ranked-row:hover {
   font-variant-numeric: tabular-nums;
 }
 .week-more {
-  padding: 4px 6px 0 45px;
+  align-self: flex-start;
+  margin: 4px 0 0 39px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  cursor: default;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  outline: none;
+}
+.week-more:hover,
+.week-more:focus-visible {
+  background: var(--bg-hover);
+  color: var(--text);
 }
 
 /* View library: the call to action at the end of the library stats. */

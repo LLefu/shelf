@@ -197,7 +197,7 @@ function RankedBars({ bars, empty }: { bars: Bar[]; empty: string }) {
       {bars.map((b) => {
         const Row = b.onClick ? "button" : "div";
         return (
-          <Row key={b.key} className="ranked-row" onClick={b.onClick} title={b.label}>
+          <Row key={b.key} className="ranked-row" onClick={b.onClick}>
             <span className="ranked-label">
               {b.icon}
               <span>{b.label}</span>
@@ -504,7 +504,7 @@ function anchorOf(slot: HTMLElement, barSelector: string): DOMRect {
 }
 
 /** Tooltip rows for a bucket's games, most time first: the top few, plus how many more. */
-function gameRows(perGame: Map<number, number>, byId: Map<number, Game>, colorOf: (id: number) => string, limit = 4) {
+function gameRows(perGame: Map<number, number>, byId: Map<number, Game>, colorOf: (id: number) => string, limit = 8) {
   const sorted = [...perGame.entries()].sort((a, b) => b[1] - a[1]);
   return {
     rows: sorted.slice(0, limit).map(([id, s]) => ({
@@ -800,6 +800,18 @@ function ThisWeek({
 
   const shown = w.ranked.slice(0, 5);
   const more = w.ranked.length - shown.length;
+  const showRest = (el: HTMLElement) =>
+    setTip({
+      anchor: el.getBoundingClientRect(),
+      value: `${more} more ${more === 1 ? "game" : "games"}`,
+      title: "Also played this week",
+      rows: w.ranked.slice(5).map(([id, seconds]) => ({
+        key: id,
+        color: colorFor(id),
+        label: byId.get(id)?.title ?? "Removed game",
+        value: formatHours(seconds),
+      })),
+    });
 
   return (
     <section className="card home-card week-card">
@@ -862,7 +874,15 @@ function ThisWeek({
             );
           })}
           {more > 0 && (
-            <span className="muted small week-more">
+            // Hover (or focus) for the games that don't fit in the list.
+            <span
+              className="muted small week-more"
+              tabIndex={0}
+              onPointerEnter={(e) => showRest(e.currentTarget)}
+              onFocus={(e) => showRest(e.currentTarget)}
+              onPointerLeave={hideTip}
+              onBlur={hideTip}
+            >
               and {more} more {more === 1 ? "game" : "games"}
             </span>
           )}
