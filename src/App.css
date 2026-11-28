@@ -1037,11 +1037,149 @@ select {
 
 /* ---------- settings ---------- */
 
+/* Uses the window's width: store tiles in a grid, then General / Artwork / About side by side. */
 .settings {
   display: flex;
   flex-direction: column;
-  gap: 20px;
-  max-width: 640px;
+  gap: 28px;
+  max-width: 1600px;
+}
+.settings-section-head {
+  margin-bottom: 14px;
+}
+.settings-section-head h2 {
+  margin: 0 0 3px;
+  font-size: 17px;
+}
+.settings-section-head p {
+  margin: 0;
+  font-size: 13px;
+}
+/* Three columns, so six stores make two full rows and the three cards below one. */
+.store-grid,
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  align-items: stretch;
+}
+@media (max-width: 1180px) {
+  .store-grid,
+  .settings-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 860px) {
+  .store-grid,
+  .settings-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.settings-grid .card {
+  gap: 12px;
+  padding: 18px;
+}
+.card-foot {
+  margin-top: auto;
+  flex-wrap: wrap;
+}
+
+.store-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-sidebar);
+  transition: border-color 0.15s;
+}
+.store-tile.expired {
+  border-color: rgb(255 201 77 / 0.35);
+}
+.store-tile-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.store-tile-name {
+  flex: 1;
+  min-width: 0;
+}
+.store-tile-name h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+.store-tile-name .muted {
+  display: block;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.store-tile-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+.store-tile-msg {
+  margin: 0;
+  font-size: 12px;
+}
+.store-tile-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: auto;
+}
+
+.pill {
+  flex-shrink: 0;
+  padding: 2px 9px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.pill.on {
+  background: rgb(61 220 132 / 0.12);
+  color: var(--ok);
+}
+.pill.off,
+.pill.loading {
+  background: var(--bg-hover);
+  color: var(--text-faint);
+}
+.pill.expired {
+  background: rgb(255 201 77 / 0.14);
+  color: #ffc94d;
+}
+
+.card-icon.small {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+
+.sgdb-form {
+  display: flex;
+  gap: 8px;
+}
+.sgdb-form input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-elev);
+  font-size: 13px;
+}
+.sgdb-form input:focus {
+  outline: none;
+  border-color: var(--accent);
 }
 .card {
   display: flex;
@@ -1401,17 +1539,6 @@ select {
   user-select: text;
 }
 
-.signin-row {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-.signin-row p {
-  flex: 1;
-}
-.signin-row .btn {
-  flex-shrink: 0;
-}
 
 /* ---------- combined playtime ---------- */
 
