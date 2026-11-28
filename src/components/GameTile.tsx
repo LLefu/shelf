@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { STORES, canInstall, formatPlaytime, installSources, installStore } from "../stores";
-import type { Game, QuitState } from "../types";
+import type { Game, QuitState, StoreId } from "../types";
 import { AchievementRing } from "./AchievementRing";
 import { Cover } from "./Cover";
 import { Icon } from "./Icon";
@@ -14,12 +14,14 @@ interface Props {
   /** Plays or installs right away (the round button on hover); (x, y) is where to ask which store. */
   onLaunch: (game: Game, x?: number, y?: number) => void;
   onContextMenu: (game: Game, x: number, y: number) => void;
+  /** Shows the library for a store (clicking a store badge). */
+  onStore: (store: StoreId) => void;
   onQuit: (game: Game) => void;
   onForceQuit: (game: Game) => void;
   quitState?: QuitState;
 }
 
-export const GameTile = memo(function GameTile({ game, running, onOpen, onLaunch, onContextMenu, onQuit, onForceQuit, quitState }: Props) {
+export const GameTile = memo(function GameTile({ game, running, onOpen, onLaunch, onContextMenu, onStore, onQuit, onForceQuit, quitState }: Props) {
   // Hidden test builds (experimental, playtest…) only add playtime; they get no store badge.
   const stores = [...new Set(game.sources.filter((s) => !s.variant).map((s) => s.store))];
   const installable = !game.installed && canInstall(game);
@@ -47,9 +49,18 @@ export const GameTile = memo(function GameTile({ game, running, onOpen, onLaunch
 
         <div className="badges">
           {stores.map((s) => (
-            <span key={s} className="badge">
+            <button
+              key={s}
+              className="badge clickable"
+              tabIndex={-1}
+              title={`Your ${STORES[s].name} games`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onStore(s);
+              }}
+            >
               <StoreIcon store={s} size={16} />
-            </span>
+            </button>
           ))}
           {game.familyShared && (
             <span className="badge" aria-label="Shared through Steam Families">

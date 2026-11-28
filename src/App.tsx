@@ -19,7 +19,7 @@ import { UpdateDialog, UpdatedDialog } from "./components/UpdateDialog";
 import { useUpdater } from "./updater";
 import { ADDABLE_RE, targetFromFile, type LaunchTarget } from "./launchTarget";
 import { STORES, canInstall, installSources } from "./stores";
-import type { Collection, Game, QuitState, RunningGame, SortKey, StoreStatus, View, TagField, SmartView } from "./types";
+import type { Collection, Game, QuitState, RunningGame, SortKey, StoreStatus, View, TagField, SmartView, StoreId } from "./types";
 import catCurious from "./assets/brand/cat-curious.svg";
 import catPeek from "./assets/brand/cat-peek.svg";
 import "./App.css";
@@ -332,6 +332,9 @@ export default function App() {
     : listView.kind === "smart" ? SMART_LABEL[listView.id]
     : "";
 
+  /** A store badge on a card: that store's games. */
+  const openStore = useCallback((store: StoreId) => setView({ kind: "store", store }), []);
+
   /** Home's library tiles: all games, most played first, or a built-in selection. */
   const openLibrary = useCallback((target: LibraryTarget) => {
     if (target === "never-played" || target === "achievements") {
@@ -585,6 +588,7 @@ export default function App() {
         quitStates={quitStates}
         updater={updater}
         onOpenUpdate={() => setUpdateOpen(true)}
+        onOpenGame={openGame}
       />
 
       {view.kind === "settings" ? (
@@ -700,6 +704,7 @@ export default function App() {
                   game={g}
                   running={running.has(g.id)}
                   onOpen={openGame}
+                  onStore={openStore}
                   onLaunch={launch}
                   onContextMenu={openGameMenu}
                   onQuit={quitGame}

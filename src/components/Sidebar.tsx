@@ -24,6 +24,8 @@ interface Props {
   quitStates: Map<number, QuitState>;
   updater: Updater;
   onOpenUpdate: () => void;
+  /** Opens a game's page (from the Now playing card). */
+  onOpenGame: (game: Game) => void;
 }
 
 export function Sidebar(props: Props) {
@@ -129,6 +131,7 @@ export function Sidebar(props: Props) {
             return game ? [{ game, startedAt }] : [];
           })}
         onContextMenu={onGameMenu}
+        onOpen={props.onOpenGame}
         onQuit={onQuit}
         onForceQuit={props.onForceQuit}
         quitStates={props.quitStates}

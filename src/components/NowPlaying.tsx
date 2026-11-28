@@ -9,13 +9,15 @@ interface Props {
   /** Running games with the unix time their session started, newest first. */
   playing: { game: Game; startedAt: number }[];
   onContextMenu: (game: Game, x: number, y: number) => void;
+  /** Opens the game's page (clicking the card). */
+  onOpen: (game: Game) => void;
   onQuit: (game: Game) => void;
   onForceQuit: (game: Game) => void;
   quitStates: Map<number, QuitState>;
 }
 
 /** Spotify-style "Now playing" cards at the bottom of the sidebar, one per running game. */
-export function NowPlaying({ playing, onContextMenu, onQuit, onForceQuit, quitStates }: Props) {
+export function NowPlaying({ playing, onContextMenu, onOpen, onQuit, onForceQuit, quitStates }: Props) {
   const now = useNow(playing.length > 0);
   if (playing.length === 0) return null;
   return (
@@ -28,6 +30,7 @@ export function NowPlaying({ playing, onContextMenu, onQuit, onForceQuit, quitSt
           quitState={quitStates.get(game.id)}
           onQuit={() => onQuit(game)}
           onForceQuit={() => onForceQuit(game)}
+          onOpen={() => onOpen(game)}
           onContextMenu={(e) => {
             e.preventDefault();
             onContextMenu(game, e.clientX, e.clientY);
@@ -44,15 +47,25 @@ interface CardProps {
   quitState?: QuitState;
   onQuit: () => void;
   onForceQuit: () => void;
+  onOpen: () => void;
   onContextMenu: (e: React.MouseEvent) => void;
 }
 
-function NowPlayingCard({ game, seconds, quitState, onQuit, onForceQuit, onContextMenu }: CardProps) {
+function NowPlayingCard({ game, seconds, quitState, onQuit, onForceQuit, onOpen, onContextMenu }: CardProps) {
   // The copy that's being played: an installed real copy (test builds only add hours).
   const store = game.sources.find((s) => s.installed && !s.variant)?.store;
   const art = game.coverPath ? `url("${convertFileSrc(game.coverPath)}")` : undefined;
   return (
-    <div className={`np-card${quitState === "stuck" ? " stuck" : ""}`} onContextMenu={onContextMenu}>
+    // The card opens the game's page; its Quit buttons do their own thing.
+    <div
+      className={`np-card${quitState === "stuck" ? " stuck" : ""}`}
+      role="button"
+      tabIndex={0}
+      title={`Open ${game.title}`}
+      onClick={(e) => !(e.target as HTMLElement).closest("button") && onOpen()}
+      onKeyDown={(e) => e.target === e.currentTarget && (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onOpen())}
+      onContextMenu={onContextMenu}
+    >
       <div className="np-bg" style={art ? { backgroundImage: art } : undefined} aria-hidden />
       <div className="np-shade" aria-hidden />
 
