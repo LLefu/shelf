@@ -603,7 +603,7 @@ function ActivityChart({
           {buckets.map((b, i) => (
             <div
               key={b.start.getTime()}
-              className={`chart-slot${hover === i ? " hover" : ""}${selected === i ? " selected" : ""}${b.seconds > 0 ? "" : " empty"}`}
+              className={`chart-slot${hover === i ? " hover" : ""}${selected === i ? " selected" : ""}${b.seconds > 0 ? "" : " no-play"}`}
               onClick={() => b.seconds > 0 && setSelected(selected === i ? null : i)}
               onKeyDown={(e) => b.seconds > 0 && (e.key === "Enter" || e.key === " ") && (e.preventDefault(), setSelected(selected === i ? null : i))}
               tabIndex={0}
@@ -758,7 +758,7 @@ function Heatmap({
               return (
                 <span
                   key={hour}
-                  className={`heat-cell${hover?.day === day && hover.hour === hour ? " hover" : ""}${selected?.day === day && selected.hour === hour ? " selected" : ""}${seconds > 0 ? "" : " empty"}`}
+                  className={`heat-cell${hover?.day === day && hover.hour === hour ? " hover" : ""}${selected?.day === day && selected.hour === hour ? " selected" : ""}${seconds > 0 ? "" : " no-play"}`}
                   onClick={() => seconds > 0 && setSelected(selected?.day === day && selected.hour === hour ? null : { day, hour })}
                   style={i >= 0 ? { background: `rgb(139 108 255 / ${HEAT_STEPS[i]})` } : undefined}
                   aria-label={`${WEEKDAYS[day]}, ${hourName(hour)}: ${seconds ? formatHours(seconds) : "nothing"}`}

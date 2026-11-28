@@ -2921,8 +2921,8 @@ button.ranked-row:hover {
   cursor: pointer;
 }
 /* Nothing played there: the tooltip still says so, but there's nothing to click. */
-.chart-slot.empty,
-.heat-cell.empty {
+.chart-slot.no-play,
+.heat-cell.no-play {
   cursor: default;
 }
 .chart-slot.selected {
