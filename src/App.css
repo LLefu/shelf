@@ -3007,3 +3007,168 @@ button.ranked-row:hover {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+/* ---------- tray menu (its own small window) ---------- */
+
+html:has(body.tray-window),
+body.tray-window,
+body.tray-window #root {
+  height: auto;
+  background: #15171e;
+  overflow: hidden;
+}
+.tray-menu {
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  font-size: 13px;
+  cursor: default;
+}
+.tray-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font-size: 14px;
+  font-weight: 650;
+}
+.tray-brand img {
+  width: 22px;
+  height: 22px;
+}
+.tray-brand:hover {
+  background: var(--bg-hover);
+}
+.tray-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-top: 6px;
+  margin-top: 6px;
+  border-top: 1px solid rgb(255 255 255 / 0.06);
+}
+.tray-heading {
+  padding: 4px 10px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  color: var(--text-faint);
+}
+.tray-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+  color: var(--text);
+  transition: background 0.1s;
+}
+.tray-item svg {
+  color: var(--text-dim);
+}
+.tray-item:hover {
+  background: var(--bg-hover);
+}
+.tray-item:hover svg {
+  color: var(--text);
+}
+.tray-item.danger:hover {
+  background: rgb(255 99 112 / 0.12);
+  color: var(--danger);
+}
+.tray-item.danger:hover svg {
+  color: var(--danger);
+}
+.tray-item.game {
+  padding: 6px 8px;
+}
+.tray-cover {
+  position: relative;
+  width: 28px;
+  aspect-ratio: 2 / 3;
+  border-radius: 4px;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--bg-elev);
+}
+.tray-cover .cover-placeholder span {
+  display: none;
+}
+.tray-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.tray-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 550;
+}
+.tray-sub {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+.tray-play {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: white;
+  opacity: 0;
+  transform: scale(0.85);
+  transition: opacity 0.12s, transform 0.12s;
+}
+.tray-play svg {
+  color: white !important;
+}
+.tray-item.game:hover .tray-play {
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* The running game: like the sidebar's Now playing card, with Quit. */
+.tray-playing {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 2px;
+  padding: 8px;
+  border: 1px solid rgb(61 220 132 / 0.25);
+  border-radius: 10px;
+  background: rgb(61 220 132 / 0.06);
+}
+.tray-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--ok);
+  font-variant-numeric: tabular-nums;
+}
+.tray-quit {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: var(--bg-elev);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.tray-quit:hover {
+  border-color: var(--danger);
+  color: var(--danger);
+}

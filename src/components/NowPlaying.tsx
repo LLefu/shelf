@@ -125,7 +125,7 @@ function NowPlayingCard({ game, seconds, quitState, onQuit, onForceQuit, onOpen,
 }
 
 /** The current unix time in seconds, ticking every second while `active`. */
-function useNow(active: boolean): number {
+export function useNow(active: boolean): number {
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   useEffect(() => {
     if (!active) return;
@@ -137,7 +137,7 @@ function useNow(active: boolean): number {
 }
 
 /** 4:05, 1:02:09 */
-function formatClock(total: number): string {
+export function formatClock(total: number): string {
   const h = Math.floor(total / 3600);
   const m = Math.floor((total % 3600) / 60);
   const s = total % 60;

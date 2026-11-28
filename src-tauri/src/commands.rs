@@ -193,6 +193,27 @@ pub fn open_achievements(app: AppHandle, game_id: i64) -> Result<()> {
     launcher::open_achievements(&app, game_id)
 }
 
+/// The tray menu measured itself: show it at the tray icon.
+#[tauri::command]
+pub fn tray_menu_show(app: AppHandle, height: f64) -> Result<()> {
+    crate::tray::show_menu(&app, height).map_err(|e| crate::error::Error(e.to_string()))
+}
+
+/// Something in the tray menu was picked: hide it, and open Shelf on a page (home, library,
+/// settings) or just bring it up (show). "hide" only hides the menu.
+#[tauri::command]
+pub fn tray_action(app: AppHandle, action: String) {
+    crate::tray::hide_menu(&app);
+    match action.as_str() {
+        "home" | "library" | "settings" => {
+            crate::tray::show_main(&app);
+            let _ = app.emit_to("main", "navigate", action);
+        }
+        "show" => crate::tray::show_main(&app),
+        _ => {}
+    }
+}
+
 #[tauri::command]
 pub fn open_game_location(app: AppHandle, game_id: i64) -> Result<()> {
     launcher::open_location(&app, game_id)
