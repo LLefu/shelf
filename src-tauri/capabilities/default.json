@@ -13,6 +13,9 @@
     "opener:default",
     "updater:default",
     "process:allow-restart",
+    "autostart:allow-enable",
+    "autostart:allow-disable",
+    "autostart:allow-is-enabled",
     "dialog:allow-open",
     "dialog:allow-ask",
     "dialog:allow-message"

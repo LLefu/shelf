@@ -7,6 +7,9 @@ Write new changes under **Unreleased**; `npm run release <version>` moves them i
 
 ## [Unreleased]
 
+### Added
+- **Start with Windows**, on by default: Shelf starts quietly in the tray when you log in, so playtime is tracked from the start. Turn it off in Settings → Library.
+
 ### Changed
 - An expired **Battle.net** sign-in no longer shows in the library banner. Battle.net asks for your password again after about a day; your games stay and installed ones keep working. Settings shows when the game list was last updated, with a button to refresh it.
 

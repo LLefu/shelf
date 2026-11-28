@@ -1,3 +1,4 @@
+import { disable as disableAutostart, enable as enableAutostart, isEnabled as autostartEnabled } from "@tauri-apps/plugin-autostart";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useState } from "react";
@@ -22,6 +23,8 @@ export function SettingsPage({ syncing, onSync, updater, onOpenUpdate }: Props) 
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [signingIn, setSigningIn] = useState(false);
   const [closeToTray, setCloseToTray] = useState(true);
+  /** "Start with Windows" (null while loading). */
+  const [autostart, setAutostart] = useState<boolean | null>(null);
 
   useEffect(() => {
     api
@@ -32,6 +35,9 @@ export function SettingsPage({ syncing, onSync, updater, onOpenUpdate }: Props) 
       .getSettings()
       .then((s) => setCloseToTray(s.closeToTray !== "false"))
       .catch(() => {});
+    autostartEnabled()
+      .then(setAutostart)
+      .catch(() => setAutostart(false));
   }, []);
 
   /** Called by the sign-in dialog once Steam confirmed the sign-in. */
@@ -53,6 +59,16 @@ export function SettingsPage({ syncing, onSync, updater, onOpenUpdate }: Props) 
       setSteam(await api.steamSignOut());
       setStatus({ ok: true, text: "Signed out of Steam. Borrowed games stay until the next sync after signing in again." });
     } catch (e) {
+      setStatus({ ok: false, text: errorMessage(e) });
+    }
+  };
+
+  const toggleAutostart = async (on: boolean) => {
+    setAutostart(on);
+    try {
+      await (on ? enableAutostart() : disableAutostart());
+    } catch (e) {
+      setAutostart(!on);
       setStatus({ ok: false, text: errorMessage(e) });
     }
   };
@@ -112,6 +128,22 @@ export function SettingsPage({ syncing, onSync, updater, onOpenUpdate }: Props) 
             <p className="muted">Shelf syncs every store each time it starts.</p>
           </div>
         </header>
+        <label className="toggle-row">
+          <input
+            type="checkbox"
+            checked={autostart ?? false}
+            disabled={autostart === null || import.meta.env.DEV}
+            onChange={(e) => toggleAutostart(e.target.checked)}
+          />
+          <span>
+            Start Shelf when Windows starts
+            <span className="hint">
+              {import.meta.env.DEV
+                ? "Only in the installed app (a dev build would start itself at login)."
+                : "Starts quietly in the tray, so playtime is tracked from the moment you log in."}
+            </span>
+          </span>
+        </label>
         <label className="toggle-row">
           <input type="checkbox" checked={closeToTray} onChange={(e) => toggleCloseToTray(e.target.checked)} />
           <span>

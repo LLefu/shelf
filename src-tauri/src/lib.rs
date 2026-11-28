@@ -68,6 +68,28 @@ impl AppState {
     }
 }
 
+/// Passed when Windows starts Shelf at login.
+const AUTOSTART_FLAG: &str = "--autostart";
+/// Set once Shelf has turned on "start with Windows" by itself, so turning it off sticks.
+const AUTOSTART_DEFAULT_APPLIED: &str = "autostartDefaultApplied";
+
+/// "Start with Windows" is on by default: the first time the installed app runs, it turns it on.
+/// Dev builds never do, or Windows would start the dev build at login.
+fn start_with_windows_by_default(app: &tauri::AppHandle) {
+    if cfg!(debug_assertions) {
+        return;
+    }
+    use tauri_plugin_autostart::ManagerExt;
+    let state = app.state::<AppState>();
+    let conn = state.conn();
+    if library::get_setting(&conn, AUTOSTART_DEFAULT_APPLIED).ok().flatten().is_some() {
+        return;
+    }
+    if app.autolaunch().enable().is_ok() {
+        let _ = library::set_setting(&conn, AUTOSTART_DEFAULT_APPLIED, "1");
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -78,6 +100,11 @@ pub fn run() {
         // In-app updates from GitHub Releases (signed; see SPEC.md "Releases"), and restarting into them.
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        // Start with Windows. The flag tells a login start apart from opening Shelf yourself.
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![AUTOSTART_FLAG]),
+        ))
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             let covers_dir = data_dir.join("covers");
@@ -105,6 +132,11 @@ pub fn run() {
             });
             playtime::spawn_service(app.handle().clone(), watch_rx);
             tray::setup(app.handle())?;
+            start_with_windows_by_default(app.handle());
+            // The window starts hidden: started at login, Shelf stays in the tray; otherwise it opens.
+            if !std::env::args().any(|a| a == AUTOSTART_FLAG) {
+                tray::show_main(app.handle());
+            }
             Ok(())
         })
         .on_window_event(tray::on_window_event)
