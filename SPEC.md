@@ -66,7 +66,7 @@ Playnite use) and can change; each store is isolated so one breaking never affec
 ## Artwork
 
 Custom cover (user) → store portrait art (Epic/GOG catalog, Steam local cache, Steam CDN, Steam
-store API asset paths) → Steam store match by exact title → SteamGridDB (free key in Settings).
+store API asset paths) → Steam store match by exact title → SteamGridDB (key built in at compile time from `SHELF_SGDB_KEY`: the repo secret for releases, your environment for dev builds; no key, no SteamGridDB).
 Right-click → Change cover… browses SteamGridDB or picks a local file.
 
 ## Planned

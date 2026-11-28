@@ -1,5 +1,4 @@
 import { disable as disableAutostart, enable as enableAutostart, isEnabled as autostartEnabled } from "@tauri-apps/plugin-autostart";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api, errorMessage } from "../api";
@@ -22,8 +21,8 @@ interface Props {
 type Message = { ok: boolean; text: string } | null;
 
 /**
- * Settings at a glance: every store as a tile in one grid, then General, Artwork and About side by
- * side. Columns wrap on narrow windows.
+ * Settings at a glance: every store as a tile in one grid, then General and About side by side.
+ * Columns wrap on narrow windows.
  */
 export function SettingsPage({ syncing, onSync, updater, onOpenUpdate }: Props) {
   const [steam, setSteam] = useState<SteamSettings | null>(null);
@@ -81,7 +80,6 @@ export function SettingsPage({ syncing, onSync, updater, onOpenUpdate }: Props) 
 
       <div className="settings-grid">
         <GeneralCard syncing={syncing} onSync={onSync} />
-        <SgdbCard />
         <AboutCard updater={updater} onOpenUpdate={onOpenUpdate} />
       </div>
     </div>
@@ -378,85 +376,6 @@ function GeneralCard({ syncing, onSync }: { syncing: boolean; onSync: () => Prom
           {syncing ? "Syncing…" : "Sync now"}
         </button>
       </div>
-    </section>
-  );
-}
-
-// ---------- artwork ----------
-
-/** SteamGridDB key: fills in missing posters and powers "Change cover…". */
-function SgdbCard() {
-  const [hasKey, setHasKey] = useState<boolean | null>(null);
-  const [key, setKey] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<Message>(null);
-
-  useEffect(() => {
-    api.getSgdbSettings().then(setHasKey).catch((e) => setMessage({ ok: false, text: errorMessage(e) }));
-  }, []);
-
-  const save = async () => {
-    setBusy(true);
-    setMessage(null);
-    try {
-      setHasKey(await api.saveSgdbKey(key));
-      setKey("");
-      setMessage({ ok: true, text: "Saved. Missing posters are being fetched." });
-    } catch (e) {
-      setMessage({ ok: false, text: errorMessage(e) });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const remove = async () => {
-    try {
-      setHasKey(await api.disconnectSgdb());
-      setMessage({ ok: true, text: "Key removed." });
-    } catch (e) {
-      setMessage({ ok: false, text: errorMessage(e) });
-    }
-  };
-
-  return (
-    <section className="card">
-      <CardHead icon="grid" title="Artwork" sub={`SteamGridDB · ${hasKey ? "key saved" : "not set up"}`} />
-      <p className="muted small">Fills in posters stores don't have, and gives you more choice in "Change cover…".</p>
-      <form
-        className="sgdb-form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          save();
-        }}
-      >
-        <input
-          type="password"
-          value={key}
-          onChange={(e) => setKey(e.target.value)}
-          placeholder={hasKey ? "Enter a new key to replace it" : "API key (32 characters)"}
-          aria-label="SteamGridDB API key"
-          autoComplete="off"
-          spellCheck={false}
-        />
-        <button type="submit" className="btn primary small" disabled={busy || !key.trim()}>
-          {busy ? "Checking…" : "Save"}
-        </button>
-      </form>
-      <span className="hint">
-        Free at{" "}
-        <a href="#" onClick={(e) => (e.preventDefault(), openUrl("https://www.steamgriddb.com/profile/preferences/api"))}>
-          steamgriddb.com → Preferences → API
-        </a>
-        .
-      </span>
-      {message && <p className={message.ok ? "ok" : "error"}>{message.text}</p>}
-      {hasKey && (
-        <div className="row card-foot">
-          <button type="button" className="btn ghost danger small" onClick={remove} disabled={busy}>
-            Remove key
-          </button>
-        </div>
-      )}
     </section>
   );
 }

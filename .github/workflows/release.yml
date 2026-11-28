@@ -47,6 +47,8 @@ jobs:
           # Signs the update files; Shelf only installs updates signed with this key.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+          # Built into the app for SteamGridDB artwork (never in the source).
+          SHELF_SGDB_KEY: ${{ secrets.SHELF_SGDB_KEY }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: Shelf ${{ github.ref_name }}

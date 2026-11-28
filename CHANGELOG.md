@@ -8,10 +8,11 @@ Write new changes under **Unreleased**; `npm run release <version>` moves them i
 ## [Unreleased]
 
 ### Added
-- **Start with Windows**, on by default: Shelf starts quietly in the tray when you log in, so playtime is tracked from the start. Turn it off in Settings → Library.
+- **Start with Windows**, on by default: Shelf starts quietly in the tray when you log in, so playtime is tracked from the start. Turn it off in Settings → General.
 
 ### Changed
-- **Settings** is redesigned: every store as a tile in one grid, with General, Artwork and About side by side, so it all fits at a glance.
+- **Settings** is redesigned: every store as a tile in one grid, with General and About side by side, so it all fits at a glance.
+- **Community covers work out of the box**: Shelf has a SteamGridDB key built in, so there's no key to set up anymore.
 - When an update is ready, the card above Settings has an **Update** button and a **What's new** button for the changelog.
 - **Release notes** in Settings open inside Shelf, with the notes of every version.
 - An expired **Battle.net** sign-in no longer shows in the library banner. Battle.net asks for your password again after about a day; your games stay and installed ones keep working. Settings shows when the game list was last updated, with a button to refresh it.

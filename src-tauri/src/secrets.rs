@@ -87,7 +87,12 @@ mod imp {
         Ok(())
     }
 }
-pub const SGDB_API_KEY: &str = "sgdb_api_key";
+/// The SteamGridDB key, built in at compile time from the `SHELF_SGDB_KEY` environment variable:
+/// the repo secret in the release workflow, or your own environment for dev builds. It's never in
+/// the source. `None` when a build has no key (SteamGridDB art is then skipped).
+pub fn sgdb_key() -> Option<&'static str> {
+    option_env!("SHELF_SGDB_KEY").map(str::trim).filter(|k| !k.is_empty())
+}
 /// Steam sign-in (family library): short-lived access token, and the long-lived refresh token.
 pub const STEAM_WEB_TOKEN: &str = "steam_web_token";
 pub const STEAM_REFRESH_TOKEN: &str = "steam_refresh_token";

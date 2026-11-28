@@ -31,34 +31,15 @@ fn steam_settings(_state: &AppState) -> Result<SteamSettings> {
 // ---------- SteamGridDB ----------
 
 fn sgdb_key() -> Result<String> {
-    secrets::get(secrets::SGDB_API_KEY)?.ok_or_else(|| "Add a SteamGridDB API key in Settings first".into())
+    secrets::sgdb_key().map(str::to_string).ok_or_else(|| "This build of Shelf has no SteamGridDB key".into())
 }
 
+/// Whether this build can use SteamGridDB (it has a key built in).
 #[tauri::command]
-pub fn get_sgdb_settings() -> Result<bool> {
-    Ok(secrets::get(secrets::SGDB_API_KEY)?.is_some())
+pub fn get_sgdb_settings() -> bool {
+    secrets::sgdb_key().is_some()
 }
 
-/// Validates and stores the key, then retries art for every game that has none.
-#[tauri::command]
-pub async fn save_sgdb_key(app: AppHandle, api_key: String) -> Result<bool> {
-    let key = api_key.trim().to_string();
-    if key.len() != 32 || !key.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err("That doesn't look like a SteamGridDB API key (it should be 32 letters and digits)".into());
-    }
-    let state = app.state::<AppState>();
-    sgdb::validate_key(&state.http, &key).await?;
-    secrets::set(secrets::SGDB_API_KEY, &key)?;
-    state.conn().execute("UPDATE game SET art_checked_at = NULL WHERE art_file IS NULL", [])?;
-    crate::sync::spawn_art_fetch(app.clone());
-    Ok(true)
-}
-
-#[tauri::command]
-pub fn disconnect_sgdb() -> Result<bool> {
-    secrets::delete(secrets::SGDB_API_KEY)?;
-    Ok(false)
-}
 
 /// The SteamGridDB entry for a library game (via its Steam app id, else exact title match).
 #[tauri::command]

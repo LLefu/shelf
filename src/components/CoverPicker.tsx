@@ -8,11 +8,10 @@ interface Props {
   game: Game;
   onClose: () => void;
   onChanged: () => void;
-  onOpenSettings: () => void;
 }
 
 /** Pick a cover from SteamGridDB (or a local file) for one game. */
-export function CoverPicker({ game, onClose, onChanged, onOpenSettings }: Props) {
+export function CoverPicker({ game, onClose, onChanged }: Props) {
   const [hasKey, setHasKey] = useState<boolean | null>(null);
   const [match, setMatch] = useState<SgdbGame | null>(null);
   const [query, setQuery] = useState(game.title);
@@ -58,7 +57,7 @@ export function CoverPicker({ game, onClose, onChanged, onOpenSettings }: Props)
   // Start with the matching SteamGridDB game; fall back to a search on the title.
   useEffect(() => {
     (async () => {
-      const key = await api.getSgdbSettings().catch(() => false);
+      const key = await api.sgdbAvailable().catch(() => false);
       setHasKey(key);
       if (!key) return;
       setLoading(true);
@@ -126,12 +125,7 @@ export function CoverPicker({ game, onClose, onChanged, onOpenSettings }: Props)
         <div className="picker-body">
           {hasKey === false ? (
             <div className="empty small-empty">
-              <p className="muted">
-                Add a free SteamGridDB API key in Settings to browse thousands of community covers.
-              </p>
-              <button className="btn primary" onClick={onOpenSettings}>
-                Open Settings
-              </button>
+              <p className="muted">Community covers aren't available in this build. You can still pick an image from your PC.</p>
             </div>
           ) : (
             <>

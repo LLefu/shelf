@@ -72,11 +72,6 @@ async fn get<T: serde::de::DeserializeOwned>(
     Ok(if env.success { env.data } else { None })
 }
 
-/// Checks a key by doing a cheap search.
-pub async fn validate_key(client: &reqwest::Client, key: &str) -> Result<()> {
-    search(client, key, "portal").await.map(|_| ())
-}
-
 pub async fn search(client: &reqwest::Client, key: &str, term: &str) -> Result<Vec<SgdbGame>> {
     let term = term.trim();
     if term.is_empty() {

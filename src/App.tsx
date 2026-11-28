@@ -613,10 +613,6 @@ export default function App() {
           game={coverFor}
           onClose={() => setCoverFor(null)}
           onChanged={() => refresh().catch(showError)}
-          onOpenSettings={() => {
-            setCoverFor(null);
-            setView({ kind: "settings" });
-          }}
         />
       )}
       {renaming && (

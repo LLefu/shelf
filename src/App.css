@@ -1069,9 +1069,13 @@ select {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+/* General and About: two cards, two columns. */
+.settings .settings-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 @media (max-width: 860px) {
   .store-grid,
-  .settings-grid {
+  .settings .settings-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }

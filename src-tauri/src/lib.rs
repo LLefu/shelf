@@ -156,8 +156,6 @@ pub fn run() {
             commands::game_sessions,
             commands::install_game,
             commands::get_sgdb_settings,
-            commands::save_sgdb_key,
-            commands::disconnect_sgdb,
             commands::sgdb_find_game,
             commands::sgdb_search,
             commands::sgdb_grids,

@@ -433,7 +433,7 @@ async fn fetch_missing_art(app: &AppHandle) -> Result<()> {
     let covers = state.covers_dir.clone();
     let client = state.http.clone();
     let root = steam::steam_root();
-    let sgdb_key = secrets::get(secrets::SGDB_API_KEY).ok().flatten();
+    let sgdb_key = secrets::sgdb_key().map(str::to_string);
     let mut done = 0;
     let mut results = futures_util::stream::iter(jobs)
         .map(|job| {

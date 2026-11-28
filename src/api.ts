@@ -35,9 +35,8 @@ export const api = {
   storeSignIn: (store: AccountStore) => invoke<StoreAccounts>("store_sign_in", { store }),
   storeSignOut: (store: AccountStore) => invoke<StoreAccounts>("store_sign_out", { store }),
   installGame: (gameId: number, sourceId?: number) => invoke<void>("install_game", { gameId, sourceId: sourceId ?? null }),
-  getSgdbSettings: () => invoke<boolean>("get_sgdb_settings"),
-  saveSgdbKey: (apiKey: string) => invoke<boolean>("save_sgdb_key", { apiKey }),
-  disconnectSgdb: () => invoke<boolean>("disconnect_sgdb"),
+  /** Whether this build can use SteamGridDB (it has a key built in). */
+  sgdbAvailable: () => invoke<boolean>("get_sgdb_settings"),
   sgdbFindGame: (gameId: number) => invoke<SgdbGame | null>("sgdb_find_game", { gameId }),
   sgdbSearch: (query: string) => invoke<SgdbGame[]>("sgdb_search", { query }),
   sgdbGrids: (sgdbGameId: number) => invoke<SgdbGrid[]>("sgdb_grids", { sgdbGameId }),
