@@ -2271,9 +2271,6 @@ button.ranked-row:hover {
   background: var(--accent);
   flex-shrink: 0;
 }
-button.ranked-row:hover .ranked-bar {
-  background: var(--accent-hover);
-}
 .ranked-value {
   color: var(--text-dim);
   white-space: nowrap;
@@ -2330,9 +2327,6 @@ button.ranked-row:hover .ranked-bar {
   border-radius: 4px 4px 0 0;
   background: var(--accent);
 }
-.chart-slot.hover .chart-col {
-  background: var(--accent-hover);
-}
 .chart-ticks {
   display: flex;
   margin: 6px 0 0 38px;
@@ -2344,50 +2338,103 @@ button.ranked-row:hover .ranked-bar {
   color: var(--text-faint);
   white-space: nowrap;
 }
-.chart-tip {
-  position: absolute;
-  top: 0;
-  z-index: 5;
+/* The one hover tooltip for every chart: value first, then what it is, then a row per game. */
+.hover-tip {
+  position: fixed;
+  z-index: 60;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  min-width: 170px;
-  max-width: 260px;
-  padding: 9px 11px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-elev);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
+  gap: 1px;
+  min-width: 180px;
+  max-width: 280px;
+  padding: 10px 12px;
+  border: 1px solid rgb(255 255 255 / 0.08);
+  border-radius: 10px;
+  background: rgb(26 29 37 / 0.96);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.5);
   font-size: 12px;
   pointer-events: none;
-  transform: translateX(12px);
+  animation: tip-in 0.12s ease-out;
 }
-.chart-tip[data-side="left"] {
-  transform: translateX(calc(-100% - 12px));
+@keyframes tip-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
 }
-.chart-tip strong {
-  font-size: 15px;
+.hover-tip strong {
+  font-size: 16px;
+  font-weight: 650;
 }
-.chart-tip-row {
+.hover-tip-title {
+  color: var(--text-dim);
+}
+.hover-tip-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgb(255 255 255 / 0.07);
+}
+.hover-tip-row {
   display: flex;
   align-items: center;
-  gap: 7px;
-  margin-top: 3px;
+  gap: 8px;
 }
-.chart-tip-key {
+.hover-tip-key {
   width: 10px;
-  height: 2px;
-  border-radius: 1px;
-  background: var(--accent);
+  height: 3px;
+  border-radius: 2px;
   flex-shrink: 0;
 }
-.chart-tip-name {
+.hover-tip-name {
   flex: 1;
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  color: var(--text);
+}
+.hover-tip-value {
   color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.hover-tip-more {
+  color: var(--text-faint);
+  padding-left: 18px;
+}
+
+/* Hovering a bar lifts it and fades the rest, so it's clear which one the tooltip is about. */
+.chart-col,
+.week-stack,
+.ranked-bar,
+.meter-track span,
+.heat-cell {
+  transition: opacity 0.12s ease, filter 0.12s ease;
+}
+.chart-columns.has-hover .chart-slot:not(.hover) .chart-col,
+.week-bars.has-hover .week-day:not(.hover) .week-stack,
+.ranked:hover .ranked-row:not(:hover) .ranked-bar,
+.meters:hover .meter-row:not(:hover) .meter-track span {
+  opacity: 0.35;
+}
+.chart-slot.hover .chart-col,
+.week-day.hover .week-stack,
+.ranked-row:hover .ranked-bar,
+.meter-row:hover .meter-track span {
+  filter: brightness(1.2);
+}
+.heat-grid.has-hover .heat-cell:not(.hover) {
+  opacity: 0.55;
+}
+.week-day {
+  outline: none;
+  border-radius: 6px;
+}
+.week-day.hover {
+  background: rgb(255 255 255 / 0.03);
 }
 
 /* Meter list: a name, a bar (on a lighter track of the same hue) and a figure per row. */

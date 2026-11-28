@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { formatLastPlayed, formatPlaytime } from "../stores";
 import { mockActivity } from "../mockActivity";
@@ -197,7 +197,7 @@ function RankedBars({ bars, empty }: { bars: Bar[]; empty: string }) {
       {bars.map((b) => {
         const Row = b.onClick ? "button" : "div";
         return (
-          <Row key={b.key} className="ranked-row" onClick={b.onClick} title={`${b.label}: ${b.display}`}>
+          <Row key={b.key} className="ranked-row" onClick={b.onClick} title={b.label}>
             <span className="ranked-label">
               {b.icon}
               <span>{b.label}</span>
@@ -425,13 +425,121 @@ function Activity({
   );
 }
 
-/** Columns of time played per bucket, with a hairline grid and a tooltip per column. */
+// ---------- hover tooltip ----------
+
+interface TipRow {
+  key: string | number;
+  /** The series color, shown as a short line key. */
+  color: string;
+  label: string;
+  value: string;
+}
+
+/** What a hovered mark shows: the value first, then what it is, then a row per game. */
+interface TipData {
+  /** The hovered mark, in window coordinates: the tooltip sits just above it. */
+  anchor: DOMRect;
+  value: string;
+  title: string;
+  rows?: TipRow[];
+  /** Games not listed ("and 2 more"). */
+  more?: number;
+}
+
+/**
+ * One floating tooltip for every chart: above the hovered mark, flipped below when there's no
+ * room, kept inside the window. It disappears when the page scrolls.
+ */
+function HoverTip({ tip, onClear }: { tip: TipData | null; onClear: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!tip || !el) return setPos(null);
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    const left = Math.max(8, Math.min(tip.anchor.left + tip.anchor.width / 2 - w / 2, window.innerWidth - w - 8));
+    const above = tip.anchor.top - h - 10;
+    setPos({ left, top: above >= 8 ? above : tip.anchor.bottom + 10 });
+  }, [tip]);
+
+  useEffect(() => {
+    if (!tip) return;
+    window.addEventListener("scroll", onClear, true);
+    return () => window.removeEventListener("scroll", onClear, true);
+  }, [tip, onClear]);
+
+  if (!tip) return null;
+  return (
+    <div ref={ref} className="hover-tip" role="tooltip" style={pos ? { left: pos.left, top: pos.top } : { left: -9999, top: 0 }}>
+      <strong>{tip.value}</strong>
+      <span className="hover-tip-title">{tip.title}</span>
+      {tip.rows && tip.rows.length > 0 && (
+        <span className="hover-tip-rows">
+          {tip.rows.map((r) => (
+            <span key={r.key} className="hover-tip-row">
+              <span className="hover-tip-key" style={{ background: r.color }} />
+              <span className="hover-tip-name">{r.label}</span>
+              <span className="hover-tip-value">{r.value}</span>
+            </span>
+          ))}
+          {!!tip.more && (
+            <span className="hover-tip-more">
+              and {tip.more} more {tip.more === 1 ? "game" : "games"}
+            </span>
+          )}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** The bar inside a hovered slot, or a thin strip at the slot's baseline when it has none. */
+function anchorOf(slot: HTMLElement, barSelector: string): DOMRect {
+  const bar = slot.querySelector(barSelector);
+  if (bar) return bar.getBoundingClientRect();
+  const r = slot.getBoundingClientRect();
+  return new DOMRect(r.left, r.bottom - 2, r.width, 2);
+}
+
+/** Tooltip rows for a bucket's games, most time first: the top few, plus how many more. */
+function gameRows(perGame: Map<number, number>, byId: Map<number, Game>, colorOf: (id: number) => string, limit = 4) {
+  const sorted = [...perGame.entries()].sort((a, b) => b[1] - a[1]);
+  return {
+    rows: sorted.slice(0, limit).map(([id, s]) => ({
+      key: id,
+      color: colorOf(id),
+      label: byId.get(id)?.title ?? "Removed game",
+      value: formatHours(s),
+    })),
+    more: Math.max(0, sorted.length - limit),
+  };
+}
+
+// ---------- activity columns ----------
+
 function ActivityChart({ buckets, byId }: { buckets: Bucket[]; byId: Map<number, Game> }) {
   const [hover, setHover] = useState<number | null>(null);
+  const [tip, setTip] = useState<TipData | null>(null);
   const maxSeconds = Math.max(...buckets.map((b) => b.seconds), 0);
   const ticks = niceTicks(maxSeconds / 3600);
   const top = ticks[ticks.length - 1] * 3600 || 1;
-  const hovered = hover == null ? null : buckets[hover];
+
+  const show = (i: number, slot: HTMLElement) => {
+    const b = buckets[i];
+    setHover(i);
+    setTip({
+      anchor: anchorOf(slot, ".chart-col"),
+      value: b.seconds ? formatHours(b.seconds) : "Nothing played",
+      title: b.name,
+      ...gameRows(b.perGame, byId, () => "var(--accent)"),
+    });
+  };
+  const hide = useCallback(() => {
+    setHover(null);
+    setTip(null);
+  }, []);
 
   return (
     <div className="chart">
@@ -441,48 +549,28 @@ function ActivityChart({ buckets, byId }: { buckets: Bucket[]; byId: Map<number,
             <span>{t === 0 ? "0" : `${t} h`}</span>
           </div>
         ))}
-        <div className="chart-columns">
+        <div className={`chart-columns${hover != null ? " has-hover" : ""}`} onPointerLeave={hide}>
           {buckets.map((b, i) => (
             <div
               key={b.start.getTime()}
               className={`chart-slot${hover === i ? " hover" : ""}`}
               tabIndex={0}
               aria-label={`${b.name}: ${b.seconds ? formatHours(b.seconds) : "nothing played"}`}
-              onPointerEnter={() => setHover(i)}
-              onPointerLeave={() => setHover(null)}
-              onFocus={() => setHover(i)}
-              onBlur={() => setHover(null)}
+              onPointerEnter={(e) => show(i, e.currentTarget)}
+              onFocus={(e) => show(i, e.currentTarget)}
+              onBlur={hide}
             >
               {b.seconds > 0 && <span className="chart-col" style={{ height: `${Math.max(1.5, (100 * b.seconds) / top)}%` }} />}
             </div>
           ))}
         </div>
-        {hovered && hover != null && (
-          <div
-            className="chart-tip"
-            style={{ left: `${((hover + 0.5) / buckets.length) * 100}%` }}
-            data-side={hover > buckets.length / 2 ? "left" : "right"}
-          >
-            <strong>{hovered.seconds ? formatHours(hovered.seconds) : "Nothing played"}</strong>
-            <span className="muted">{hovered.name}</span>
-            {[...hovered.perGame.entries()]
-              .sort((a, b) => b[1] - a[1])
-              .slice(0, 3)
-              .map(([id, s]) => (
-                <span key={id} className="chart-tip-row">
-                  <span className="chart-tip-key" />
-                  <span className="chart-tip-name">{byId.get(id)?.title ?? "Removed game"}</span>
-                  <span>{formatHours(s)}</span>
-                </span>
-              ))}
-          </div>
-        )}
       </div>
       <div className="chart-ticks">
         {buckets.map((b) => (
           <span key={b.start.getTime()}>{b.tick}</span>
         ))}
       </div>
+      <HoverTip tip={tip} onClear={hide} />
     </div>
   );
 }
@@ -506,15 +594,18 @@ const HEAT_STEPS = [0.22, 0.42, 0.62, 0.82, 1];
 /** Weekday × hour grid; each cell's ink steps up with the time played in that hour. */
 function Heatmap({ heat }: { heat: number[][] }) {
   const [hover, setHover] = useState<{ day: number; hour: number } | null>(null);
+  const [tip, setTip] = useState<TipData | null>(null);
+  const hide = useCallback(() => {
+    setHover(null);
+    setTip(null);
+  }, []);
   const max = Math.max(...heat.flat(), 0);
   const step = (seconds: number) =>
     seconds <= 0 || max <= 0 ? -1 : Math.min(HEAT_STEPS.length - 1, Math.floor((seconds / max) * HEAT_STEPS.length));
   const hourName = (h: number) => `${String(h).padStart(2, "0")}:00–${String((h + 1) % 24).padStart(2, "0")}:00`;
-  const hovered = hover ? heat[hover.day][hover.hour] : 0;
-
   return (
     <div className="heatmap">
-      <div className="heat-grid" onPointerLeave={() => setHover(null)}>
+      <div className={`heat-grid${hover ? " has-hover" : ""}`} onPointerLeave={hide}>
         {heat.map((row, day) => (
           <div key={day} className="heat-row">
             <span className="heat-day">{WEEKDAYS[day].slice(0, 3)}</span>
@@ -526,7 +617,14 @@ function Heatmap({ heat }: { heat: number[][] }) {
                   className={`heat-cell${hover?.day === day && hover.hour === hour ? " hover" : ""}`}
                   style={i >= 0 ? { background: `rgb(139 108 255 / ${HEAT_STEPS[i]})` } : undefined}
                   aria-label={`${WEEKDAYS[day]}, ${hourName(hour)}: ${seconds ? formatHours(seconds) : "nothing"}`}
-                  onPointerEnter={() => setHover({ day, hour })}
+                  onPointerEnter={(e) => {
+                    setHover({ day, hour });
+                    setTip({
+                      anchor: e.currentTarget.getBoundingClientRect(),
+                      value: seconds ? formatHours(seconds) : "Nothing played",
+                      title: `${WEEKDAYS[day]}s, ${hourName(hour)}`,
+                    });
+                  }}
                 />
               );
             })}
@@ -540,13 +638,7 @@ function Heatmap({ heat }: { heat: number[][] }) {
         </div>
       </div>
       <div className="heat-foot">
-        <span className="muted small">
-          {hover
-            ? `${WEEKDAYS[hover.day]}s, ${hourName(hover.hour)}: ${hovered ? formatHours(hovered) : "nothing played"}`
-            : max > 0
-              ? "Hover a cell for the time played"
-              : "Nothing played in this period"}
-        </span>
+        <span className="muted small">{max > 0 ? "Total time per hour slot over the period" : "Nothing played in this period"}</span>
         <span className="heat-legend" aria-hidden>
           Less
           {HEAT_STEPS.map((o) => (
@@ -555,6 +647,7 @@ function Heatmap({ heat }: { heat: number[][] }) {
           More
         </span>
       </div>
+      <HoverTip tip={tip} onClear={hide} />
     </div>
   );
 }
@@ -611,6 +704,12 @@ function ThisWeek({
   load: LoadActivity;
 }) {
   const [data, setData] = useState<ActivityData | null>(null);
+  const [hoverDay, setHoverDay] = useState<number | null>(null);
+  const [tip, setTip] = useState<TipData | null>(null);
+  const hideTip = useCallback(() => {
+    setHoverDay(null);
+    setTip(null);
+  }, []);
   const runningKey = [...running.keys()].join(",");
   // Enough history for a long streak (from midnight, so it's stable through the day).
   const since = useMemo(() => {
@@ -688,11 +787,16 @@ function ThisWeek({
     if (other > 0) out.push({ key: "other", color: OTHER_COLOR, seconds: other });
     return out;
   };
-  const dayTitle = (d: (typeof w.week)[number]) =>
-    [
-      `${d.date.toLocaleDateString(undefined, { weekday: "long" })}: ${d.seconds ? formatHours(d.seconds) : "nothing played"}`,
-      ...[...d.perGame.entries()].sort((a, b) => b[1] - a[1]).map(([id, s]) => `${byId.get(id)?.title ?? "Removed game"}: ${formatHours(s)}`),
-    ].join("\n");
+  const showDay = (i: number, slot: HTMLElement) => {
+    const d = w.week[i];
+    setHoverDay(i);
+    setTip({
+      anchor: anchorOf(slot, ".week-stack"),
+      value: i > todayIndex ? "Still to come" : d.seconds ? formatHours(d.seconds) : "Nothing played",
+      title: d.date.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }),
+      ...gameRows(d.perGame, byId, colorFor),
+    });
+  };
 
   const shown = w.ranked.slice(0, 5);
   const more = w.ranked.length - shown.length;
@@ -713,9 +817,21 @@ function ThisWeek({
         </div>
       </div>
       <div className="week-body">
-        <div className="week-bars" aria-label="Time played per day this week, split by game">
+        <div
+          className={`week-bars${hoverDay != null ? " has-hover" : ""}`}
+          aria-label="Time played per day this week, split by game"
+          onPointerLeave={hideTip}
+        >
           {w.week.map((d, i) => (
-            <div key={i} className={`week-day${i === todayIndex ? " today" : ""}${i > todayIndex ? " future" : ""}`} title={dayTitle(d)}>
+            <div
+              key={i}
+              className={`week-day${i === todayIndex ? " today" : ""}${i > todayIndex ? " future" : ""}${hoverDay === i ? " hover" : ""}`}
+              tabIndex={0}
+              aria-label={`${d.date.toLocaleDateString(undefined, { weekday: "long" })}: ${d.seconds ? formatHours(d.seconds) : "nothing played"}`}
+              onPointerEnter={(e) => showDay(i, e.currentTarget)}
+              onFocus={(e) => showDay(i, e.currentTarget)}
+              onBlur={hideTip}
+            >
               <span className="week-bar-slot">
                 {d.seconds > 0 && (
                   <span className="week-stack" style={{ height: `${Math.max(6, (100 * d.seconds) / max)}%` }}>
@@ -729,6 +845,7 @@ function ThisWeek({
             </div>
           ))}
         </div>
+        <HoverTip tip={tip} onClear={hideTip} />
         <div className="week-games">
           {shown.length === 0 && <p className="muted small">No games played yet this week.</p>}
           {shown.map(([id, seconds]) => {
