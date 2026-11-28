@@ -701,6 +701,7 @@ export default function App() {
             onForceQuit={forceQuitGame}
             onToggleFavorite={toggleFavorite}
             onMenu={openGameMenu}
+            onError={showError}
           />
         </main>
       )}

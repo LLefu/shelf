@@ -152,6 +152,8 @@ pub fn run() {
             commands::resolve_shortcut,
             commands::launch_game,
             commands::open_game_location,
+            commands::open_in_store,
+            commands::open_achievements,
             commands::game_details,
             commands::game_sessions,
             commands::activity,

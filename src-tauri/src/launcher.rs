@@ -407,3 +407,49 @@ mod location_tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
+
+/// Opens a store copy in its store's own app: the game's page where the store has a link for it,
+/// otherwise the app's library. Errors name the store so a missing app is obvious.
+pub fn open_in_store(app: &AppHandle, source_id: i64) -> Result<()> {
+    let (store, id, launch_uri): (String, String, Option<String>) = app
+        .state::<AppState>()
+        .conn()
+        .query_row(
+            "SELECT store, store_game_id, launch_uri FROM game_source WHERE id = ?1",
+            [source_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?
+        .ok_or("This copy of the game is no longer in your library")?;
+    let (uri, name) = match store.as_str() {
+        "steam" => (format!("steam://nav/games/details/{id}"), "Steam"),
+        "gog" => (format!("goggalaxy://openGameView/{id}"), "GOG Galaxy"),
+        "epic" => ("com.epicgames.launcher://store/library".to_string(), "Epic Games Launcher"),
+        "ea" => ("origin2://library/open".to_string(), "EA app"),
+        // Installed Ubisoft games have a numeric product id; owned-only ones a space id.
+        "ubisoft" if id.chars().all(|c| c.is_ascii_digit()) => (format!("uplay://open/game/{id}"), "Ubisoft Connect"),
+        "ubisoft" => ("uplay://".to_string(), "Ubisoft Connect"),
+        // battlenet://<code> opens the game's tab in the Battle.net app.
+        "battlenet" => (launch_uri.unwrap_or_else(|| "battlenet://".to_string()), "Battle.net"),
+        _ => return Err("Games you added yourself don't belong to a store".into()),
+    };
+    app.opener()
+        .open_url(uri, None::<&str>)
+        .map_err(|_| format!("Couldn't open {name}. Is it installed?").into())
+}
+
+/// Opens your achievements for a game's Steam copy in the Steam app.
+pub fn open_achievements(app: &AppHandle, game_id: i64) -> Result<()> {
+    let appid: String = app
+        .state::<AppState>()
+        .conn()
+        .query_row(
+            "SELECT store_game_id FROM game_source WHERE game_id = ?1 AND store = 'steam' AND variant = 0 ORDER BY id LIMIT 1",
+            [game_id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or("Achievements come from Steam, and this game isn't on Steam")?;
+    let uri = format!("steam://openurl/https://steamcommunity.com/my/stats/{appid}/achievements");
+    app.opener().open_url(uri, None::<&str>).map_err(|_| "Couldn't open Steam. Is it installed?".into())
+}

@@ -181,6 +181,18 @@ pub fn game_sessions(state: State<'_, AppState>, game_id: i64) -> Result<crate::
     crate::details::sessions(&state.conn(), game_id, 10)
 }
 
+/// Opens a store copy in its store's app (the game's page where possible).
+#[tauri::command]
+pub fn open_in_store(app: AppHandle, source_id: i64) -> Result<()> {
+    launcher::open_in_store(&app, source_id)
+}
+
+/// Opens your Steam achievements for a game in the Steam app.
+#[tauri::command]
+pub fn open_achievements(app: AppHandle, game_id: i64) -> Result<()> {
+    launcher::open_achievements(&app, game_id)
+}
+
 #[tauri::command]
 pub fn open_game_location(app: AppHandle, game_id: i64) -> Result<()> {
     launcher::open_location(&app, game_id)

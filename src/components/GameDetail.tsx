@@ -20,6 +20,8 @@ interface Props {
   onForceQuit: (game: Game) => void;
   onToggleFavorite: (game: Game) => void;
   onMenu: (game: Game, x: number, y: number) => void;
+  /** Shows a failed action (e.g. a store app that isn't installed). */
+  onError: (e: unknown) => void;
 }
 
 /** A game's own page: banner, stats, the stores you own it on, store info and your sessions. */
@@ -28,6 +30,7 @@ export function GameDetail(props: Props) {
   const [details, setDetails] = useState<GameDetails | null>(null);
   const [loading, setLoading] = useState(true);
   const [sessions, setSessions] = useState<GameSessions | null>(null);
+  const sessionsRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     let live = true;
@@ -116,11 +119,21 @@ export function GameDetail(props: Props) {
       />
 
       <div className="detail-body">
-        <Stats game={game} running={running} sessions={sessions} />
+        <Stats
+          game={game}
+          running={running}
+          sessions={sessions}
+          onShowSessions={() => sessionsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
+          onOpenAchievements={
+            game.sources.some((s) => s.store === "steam" && !s.variant)
+              ? () => api.openAchievements(game.id).catch(props.onError)
+              : undefined
+          }
+        />
         <div className="detail-columns">
           <div className="detail-main">
             <About details={details} loading={loading} />
-            <Sessions sessions={sessions} />
+            <Sessions sessions={sessions} sectionRef={sessionsRef} />
           </div>
           <aside className="detail-side">
             <Copies {...props} />
@@ -236,19 +249,49 @@ function PrimaryAction({ game, running, quitState, onLaunch, onQuit, onForceQuit
 
 // ---------- stats ----------
 
-function Stats({ game, running, sessions }: { game: Game; running: boolean; sessions: GameSessions | null }) {
+function Stats({
+  game,
+  running,
+  sessions,
+  onShowSessions,
+  onOpenAchievements,
+}: {
+  game: Game;
+  running: boolean;
+  sessions: GameSessions | null;
+  onShowSessions: () => void;
+  onOpenAchievements?: () => void;
+}) {
   const a = game.achievements;
   return (
     <div className="detail-stats">
-      <Stat label="Played" value={game.playtimeMinutes > 0 ? formatPlaytime(game.playtimeMinutes) : "Not yet"} />
-      <Stat label="Last played" value={running ? "Playing now" : formatLastPlayed(game.lastPlayed)} />
+      <Stat
+        label="Played"
+        value={game.playtimeMinutes > 0 ? formatPlaytime(game.playtimeMinutes) : "Not yet"}
+        onClick={onShowSessions}
+        hint="See your sessions"
+      />
+      <Stat
+        label="Last played"
+        value={running ? "Playing now" : formatLastPlayed(game.lastPlayed)}
+        onClick={onShowSessions}
+        hint="See your sessions"
+      />
       <Stat
         label="Sessions in Shelf"
         value={sessions ? String(sessions.count) : "–"}
         sub={sessions?.firstPlayed ? `since ${formatDate(sessions.firstPlayed)}` : undefined}
+        onClick={onShowSessions}
+        hint="See your sessions"
       />
       {a && a.total > 0 && (
-        <Stat label="Achievements" value={`${a.unlocked} / ${a.total}`}>
+        <Stat
+          label="Achievements"
+          value={`${a.unlocked} / ${a.total}`}
+          onClick={onOpenAchievements}
+          hint="Open your achievements in Steam"
+          external
+        >
           <div className="stat-bar">
             <span style={{ width: `${(100 * a.unlocked) / a.total}%` }} />
           </div>
@@ -258,20 +301,58 @@ function Stats({ game, running, sessions }: { game: Game; running: boolean; sess
   );
 }
 
-function Stat({ label, value, sub, children }: { label: string; value: string; sub?: string; children?: React.ReactNode }) {
-  return (
-    <div className="stat">
-      <div className="stat-label">{label}</div>
+/** A stat tile; with `onClick` it's a button that shows what it does on hover. */
+function Stat({
+  label,
+  value,
+  sub,
+  children,
+  onClick,
+  hint,
+  external,
+}: {
+  label: string;
+  value: string;
+  sub?: string;
+  children?: React.ReactNode;
+  onClick?: () => void;
+  hint?: string;
+  /** Opens something outside Shelf (another app or the browser). */
+  external?: boolean;
+}) {
+  const body = (
+    <>
+      <div className="stat-label">
+        {label}
+        {onClick && <Icon name={external ? "external" : "arrow"} size={12} />}
+      </div>
       <div className="stat-value">{value}</div>
       {sub && <div className="stat-sub">{sub}</div>}
       {children}
-    </div>
+    </>
+  );
+  return onClick ? (
+    <button className="stat clickable" onClick={onClick} title={hint}>
+      {body}
+    </button>
+  ) : (
+    <div className="stat">{body}</div>
   );
 }
 
 // ---------- copies per store ----------
 
-function Copies({ game, running, onLaunchSource }: Props) {
+/** The store app a copy opens in, for hints. */
+const STORE_APP: Record<string, string> = {
+  steam: "Steam",
+  gog: "GOG Galaxy",
+  epic: "the Epic Games Launcher",
+  ea: "the EA app",
+  ubisoft: "Ubisoft Connect",
+  battlenet: "Battle.net",
+};
+
+function Copies({ game, running, onLaunchSource, onError }: Props) {
   const copies = game.sources.filter((s) => !s.variant);
   const tests = game.sources.filter((s) => s.variant);
   const installedCount = copies.filter((s) => s.installed).length;
@@ -280,19 +361,57 @@ function Copies({ game, running, onLaunchSource }: Props) {
       <h2>{copies.length === 1 ? "Your copy" : "Your copies"}</h2>
       <div className="copies">
         {copies.map((s) => (
-          <div key={s.id} className="copy">
+          <div
+            key={s.id}
+            className={`copy${s.store !== "manual" ? " clickable" : ""}`}
+            role={s.store !== "manual" ? "button" : undefined}
+            tabIndex={s.store !== "manual" ? 0 : undefined}
+            title={s.store !== "manual" ? `Open in ${STORE_APP[s.store]}` : undefined}
+            onClick={() => s.store !== "manual" && api.openInStore(s.id).catch(onError)}
+            onKeyDown={(e) => {
+              if (s.store !== "manual" && (e.key === "Enter" || e.key === " ")) {
+                e.preventDefault();
+                api.openInStore(s.id).catch(onError);
+              }
+            }}
+          >
             <StoreIcon store={s.store} size={18} />
             <div className="copy-info">
-              <div className="copy-name">{STORES[s.store].name}</div>
+              <div className="copy-name">
+                {STORES[s.store].name}
+                {s.store !== "manual" && <Icon name="external" size={11} />}
+              </div>
               <div className="copy-meta">
-                {s.installed ? <span className="ok">Installed</span> : "Not installed"}
+                {s.installed ? (
+                  <button
+                    className="link ok"
+                    title="Open the game's folder"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      api.openGameLocation(game.id).catch(onError);
+                    }}
+                    onKeyDown={(e) => e.stopPropagation()}
+                  >
+                    Installed
+                  </button>
+                ) : (
+                  "Not installed"
+                )}
                 {s.ownership === "family" && " · Steam Family"}
               </div>
             </div>
             <div className="copy-time">{s.playtimeMinutes > 0 ? formatPlaytime(s.playtimeMinutes) : ""}</div>
             {/* With several installed copies, pick which one to start. */}
             {installedCount > 1 && s.installed && !running && (
-              <button className="btn small" onClick={() => onLaunchSource(game, s.id)} title={`Play via ${STORES[s.store].name}`}>
+              <button
+                className="btn small"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onLaunchSource(game, s.id);
+                }}
+                onKeyDown={(e) => e.stopPropagation()}
+                title={`Play via ${STORES[s.store].name}`}
+              >
                 <Icon name="play" size={12} />
               </button>
             )}
@@ -371,10 +490,10 @@ function About({ details, loading }: { details: GameDetails | null; loading: boo
 
 // ---------- sessions ----------
 
-function Sessions({ sessions }: { sessions: GameSessions | null }) {
+function Sessions({ sessions, sectionRef }: { sessions: GameSessions | null; sectionRef: React.RefObject<HTMLElement | null> }) {
   if (!sessions) return null;
   return (
-    <section className="detail-section">
+    <section className="detail-section" ref={sectionRef}>
       <h2>Your sessions</h2>
       {sessions.recent.length === 0 ? (
         <p className="muted">No sessions yet. Shelf records one every time you play this game.</p>
