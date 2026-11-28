@@ -55,25 +55,16 @@ export function GameDetail(props: Props) {
     };
   }, [game.id, running, game.lastPlayed]);
 
-  // Escape and the mouse's back button go back, unless a menu or dialog is open.
+  // Escape goes back to where the page was opened from, unless a menu or dialog is open.
+  // (The mouse's back/forward buttons are Shelf-wide history, handled in App.)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.target instanceof HTMLInputElement) return;
       if (document.querySelector(".backdrop, .menu")) return;
       onBack();
     };
-    const onMouse = (e: MouseEvent) => {
-      if (e.button === 3) {
-        e.preventDefault();
-        onBack();
-      }
-    };
     window.addEventListener("keydown", onKey);
-    window.addEventListener("mouseup", onMouse);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("mouseup", onMouse);
-    };
+    return () => window.removeEventListener("keydown", onKey);
   }, [onBack]);
 
   // The banner art sits behind the scroll area (so it also runs under the scrollbar) and is moved

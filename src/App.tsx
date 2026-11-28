@@ -36,6 +36,9 @@ const QUIT_GRACE_MS = 8000;
 type DialogState = { game: Game | null; initial?: LaunchTarget; missing?: boolean } | null;
 type MenuState = { x: number; y: number; items: MenuItem[] } | null;
 
+/** How many steps back Shelf remembers. */
+const HISTORY_LIMIT = 50;
+
 export default function App() {
   const [games, setGames] = useState<Game[]>([]);
   const [collections, setCollections] = useState<Collection[]>([]);
@@ -164,6 +167,80 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  // --- history: back / forward like a browser -------------------------------
+
+  /** Views to go back to (newest last) and forward to (newest last). */
+  const backStack = useRef<View[]>([]);
+  const forwardStack = useRef<View[]>([]);
+  /** The view before the latest change, and whether that change was a back/forward step. */
+  const lastView = useRef<View>(view);
+  const travelling = useRef(false);
+
+  // Every view change is a step in the history, except going back or forward through it.
+  useEffect(() => {
+    const prev = lastView.current;
+    lastView.current = view;
+    if (JSON.stringify(prev) === JSON.stringify(view)) return;
+    if (travelling.current) {
+      travelling.current = false;
+      return;
+    }
+    backStack.current.push(prev);
+    if (backStack.current.length > HISTORY_LIMIT) backStack.current.shift();
+    forwardStack.current = [];
+  }, [view]);
+
+  const goBack = useCallback(() => {
+    const prev = backStack.current.pop();
+    if (!prev) return;
+    forwardStack.current.push(lastView.current);
+    travelling.current = true;
+    setView(prev);
+  }, []);
+  const goForward = useCallback(() => {
+    const next = forwardStack.current.pop();
+    if (!next) return;
+    backStack.current.push(lastView.current);
+    travelling.current = true;
+    setView(next);
+  }, []);
+
+  // The mouse's back/forward buttons, Alt+Left/Right and the keyboard's browser keys.
+  useEffect(() => {
+    const onMouseDown = (e: MouseEvent) => {
+      // Stop the webview from treating them as its own (empty) page history.
+      if (e.button === 3 || e.button === 4) e.preventDefault();
+    };
+    const onMouseUp = (e: MouseEvent) => {
+      if (document.querySelector(".backdrop")) return;
+      if (e.button === 3) {
+        e.preventDefault();
+        goBack();
+      } else if (e.button === 4) {
+        e.preventDefault();
+        goForward();
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector(".backdrop")) return;
+      const back = e.key === "BrowserBack" || (e.altKey && e.key === "ArrowLeft");
+      const forward = e.key === "BrowserForward" || (e.altKey && e.key === "ArrowRight");
+      if (back || forward) {
+        e.preventDefault();
+        if (back) goBack();
+        else goForward();
+      }
+    };
+    window.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("mouseup", onMouseUp);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("mouseup", onMouseUp);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [goBack, goForward]);
+
   const viewRef = useRef(view);
   viewRef.current = view;
   useEffect(() => {
@@ -243,7 +320,17 @@ export default function App() {
     (game: Game) => setView((v) => ({ kind: "game", id: game.id, from: v.kind === "game" ? v.from : v })),
     [],
   );
-  const closeGame = useCallback(() => setView((v) => (v.kind === "game" ? v.from : v)), []);
+  /**
+   * Leaves a game's page for the view it was opened from. When that's also the previous step in the
+   * history, it's a real step back, so the mouse's forward button returns to the game.
+   */
+  const closeGame = useCallback(() => {
+    const v = lastView.current;
+    if (v.kind !== "game") return;
+    const prev = backStack.current[backStack.current.length - 1];
+    if (prev && JSON.stringify(prev) === JSON.stringify(v.from)) goBack();
+    else setView(v.from);
+  }, [goBack]);
   const launchSource = useCallback(
     (game: Game, sourceId: number) => api.launchGame(game.id, sourceId).catch(showError),
     [showError],
