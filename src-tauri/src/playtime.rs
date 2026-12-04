@@ -27,8 +27,6 @@ pub struct WatchedGame {
     pub source_id: i64,
     /// Folder whose processes belong to this game, if it's specific enough to be safe.
     pub folder: Option<PathBuf>,
-    /// Record play sessions (false when the store reports playtime itself).
-    pub record: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -194,7 +192,7 @@ mod tests {
     }
 
     fn game(id: i64, exe: &str) -> WatchedGame {
-        WatchedGame { game_id: id, source_id: id * 10, folder: watch_folder(Path::new(exe)), record: true }
+        WatchedGame { game_id: id, source_id: id * 10, folder: watch_folder(Path::new(exe)) }
     }
 
     #[test]
@@ -342,15 +340,13 @@ pub fn spawn_service(app: AppHandle, roots: Receiver<(i64, i64, u32)>) {
                         // Shown session start: when the game really started, if we know (never in the future).
                         let shown = if since > 0 { (since as i64).min(t) } else { t };
                         let conn = state.conn();
-                        // Stores that report playtime themselves (Steam, Epic) only get the "Playing" status.
-                        let record = games.iter().any(|g| g.source_id == source_id && g.record);
-                        if record
-                            && conn
-                                .execute(
-                                    "INSERT INTO play_session (game_id, source_id, started_at, ended_at) VALUES (?1, ?2, ?3, ?3)",
-                                    params![game_id, source_id, t],
-                                )
-                                .is_ok()
+                        // Every store gets sessions; for Steam and Epic the store's own playtime stays the total.
+                        if conn
+                            .execute(
+                                "INSERT INTO play_session (game_id, source_id, started_at, ended_at) VALUES (?1, ?2, ?3, ?3)",
+                                params![game_id, source_id, t],
+                            )
+                            .is_ok()
                         {
                             sessions.insert(game_id, conn.last_insert_rowid());
                         }
@@ -396,7 +392,7 @@ fn playing_titles(state: &AppState) -> Vec<String> {
 }
 
 /// Installed games and the folder to watch for each: a manual game's exe folder, a store game's
-/// install folder. Sessions are only recorded for stores that don't report playtime themselves.
+/// install folder.
 fn watched_games(app: &AppHandle) -> Vec<WatchedGame> {
     let state = app.state::<AppState>();
     let conn = state.conn();
@@ -417,7 +413,6 @@ fn watched_games(app: &AppHandle) -> Vec<WatchedGame> {
             game_id: r.get(0)?,
             source_id: r.get(1)?,
             folder,
-            record: !crate::models::store_reports_playtime(&store),
         })
     })
     .map(|rows| rows.filter_map(|r| r.ok()).collect())
