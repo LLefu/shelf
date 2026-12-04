@@ -1,6 +1,6 @@
 [package]
 name = "shelf"
-version = "0.3.0"
+version = "0.3.1"
 description = "Shelf - your game library hub"
 authors = ["Tommy"]
 edition = "2024"

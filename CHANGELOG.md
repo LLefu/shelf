@@ -7,6 +7,8 @@ Write new changes under **Unreleased**; `npm run release <version>` moves them i
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-04
+
 ### Fixed
 - **Steam and Epic games get sessions too.** Shelf showed them as playing but didn't record the session, so they were missing from a game's sessions and from Home's activity stats. Their total playtime still comes from the store.
 - A little more room between the game's name and the Quit button in the Now playing card.
