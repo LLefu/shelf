@@ -5,7 +5,7 @@ import { api, errorMessage } from "../api";
 import catHead from "../assets/brand/cat-head.svg";
 import { formatLastPlayed } from "../stores";
 import type { Game, RunningGame } from "../types";
-import { Cover } from "./Cover";
+import { GameIcon } from "./GameIcon";
 import { Icon } from "./Icon";
 import { formatClock, useNow } from "./NowPlaying";
 
@@ -79,7 +79,7 @@ export function TrayMenu() {
       {playing.map(({ game, startedAt }) => (
         <div key={game.id} className="tray-playing">
           <span className="tray-cover">
-            <Cover path={game.coverPath} title={game.title} />
+            <GameIcon game={game} size={28} />
           </span>
           <span className="tray-text">
             <span className="tray-eyebrow">
@@ -119,7 +119,7 @@ export function TrayMenu() {
               }}
             >
               <span className="tray-cover">
-                <Cover path={g.coverPath} title={g.title} />
+                <GameIcon game={g} size={28} />
               </span>
               <span className="tray-text">
                 <span className="tray-title">{g.title}</span>

@@ -27,6 +27,8 @@ export interface Game {
   hasCustomCover: boolean;
   /** A small square icon (Steam games), for lists where the cover is too tall. */
   iconUrl: string | null;
+  /** A small square icon from SteamGridDB (file path), for games without a Steam icon. */
+  iconPath: string | null;
   defaultSourceId: number | null;
   addedAt: number;
   installed: boolean;

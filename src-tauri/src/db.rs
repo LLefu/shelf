@@ -144,6 +144,12 @@ CREATE TABLE steam_icon (
     appid TEXT PRIMARY KEY,
     hash  TEXT NOT NULL
 );
+"#,
+// 12: a small square icon from SteamGridDB for games without a Steam icon (file in the covers
+// folder), and when that was last looked for.
+r#"
+ALTER TABLE game ADD COLUMN icon_file TEXT;
+ALTER TABLE game ADD COLUMN icon_checked_at INTEGER;
 "#];
 
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {

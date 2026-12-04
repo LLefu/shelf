@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 /// Loads the full library with sources, collections and computed playtime.
 pub fn list_games(conn: &Connection, covers_dir: &Path) -> Result<Vec<Game>> {
     let mut stmt = conn.prepare(
-        "SELECT id, title, sort_title, favorite, cover_file, default_source_id, added_at, art_file
+        "SELECT id, title, sort_title, favorite, cover_file, default_source_id, added_at, art_file, icon_file
          FROM game",
     )?;
     let mut games: Vec<Game> = stmt
@@ -23,6 +23,7 @@ pub fn list_games(conn: &Connection, covers_dir: &Path) -> Result<Vec<Game>> {
                 favorite: r.get(3)?,
                 has_custom_cover: custom.is_some(),
                 icon_url: None,
+                icon_path: r.get::<_, Option<String>>(8)?.map(|f| covers_dir.join(f).to_string_lossy().into_owned()),
                 cover_path: custom.or(art).map(|f| covers_dir.join(f).to_string_lossy().into_owned()),
                 default_source_id: r.get(5)?,
                 added_at: r.get(6)?,
@@ -253,12 +254,12 @@ pub fn update_game(conn: &Connection, covers_dir: &Path, id: i64, patch: &GamePa
 }
 
 pub fn remove_game(conn: &Connection, covers_dir: &Path, id: i64) -> Result<()> {
-    let files: Option<(Option<String>, Option<String>)> = conn
-        .query_row("SELECT cover_file, art_file FROM game WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+    let files: Option<(Option<String>, Option<String>, Option<String>)> = conn
+        .query_row("SELECT cover_file, art_file, icon_file FROM game WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .optional()?;
     conn.execute("DELETE FROM game WHERE id = ?1", [id])?;
-    if let Some((cover, art)) = files {
-        for file in [cover, art].into_iter().flatten() {
+    if let Some((cover, art, icon)) = files {
+        for file in [cover, art, icon].into_iter().flatten() {
             let _ = std::fs::remove_file(covers_dir.join(file));
         }
     }

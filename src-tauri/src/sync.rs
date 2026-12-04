@@ -394,6 +394,9 @@ async fn fetch_achievements(app: &AppHandle) -> Result<()> {
 
 // ---------- art ----------
 
+/// SteamGridDB lookups at a time when looking for icons.
+const ICON_CONCURRENCY: usize = 4;
+
 /// Starts the background art fetch. If one is already running, it runs once more when done,
 /// so games added in the meantime (e.g. a new shortcut) still get art.
 pub fn spawn_art_fetch(app: AppHandle) {
@@ -407,6 +410,9 @@ pub fn spawn_art_fetch(app: AppHandle) {
             if let Err(e) = fetch_missing_art(&app).await {
                 eprintln!("art fetch failed: {e}");
             }
+            if let Err(e) = fetch_missing_icons(&app).await {
+                eprintln!("icon fetch failed: {e}");
+            }
             let _ = app.emit("library-updated", ());
             let state = app.state::<AppState>();
             if !state.art_rerun.swap(false, Ordering::SeqCst) {
@@ -415,6 +421,78 @@ pub fn spawn_art_fetch(app: AppHandle) {
             }
         }
     });
+}
+
+/// Games without a Steam icon get one from SteamGridDB, for the sidebar and Home's lists:
+/// favorites first, then the newest. Not found: tried again after a while, like covers.
+async fn fetch_missing_icons(app: &AppHandle) -> Result<()> {
+    let Some(key) = secrets::sgdb_key() else { return Ok(()) };
+    let state = app.state::<AppState>();
+    let jobs: Vec<(i64, String, Option<String>)> = {
+        let conn = state.conn();
+        let mut stmt = conn.prepare(
+            "SELECT g.id, g.title,
+                    (SELECT store_game_id FROM game_source s WHERE s.game_id = g.id AND s.store = 'steam' AND s.variant = 0 LIMIT 1)
+             FROM game g
+             WHERE g.icon_file IS NULL AND (g.icon_checked_at IS NULL OR g.icon_checked_at < ?1)
+               AND NOT EXISTS (SELECT 1 FROM game_source s JOIN steam_icon i ON i.appid = s.store_game_id
+                               WHERE s.game_id = g.id AND s.store = 'steam' AND s.variant = 0)
+             ORDER BY g.favorite DESC, g.added_at DESC",
+        )?;
+        let rows = stmt.query_map([now() - ART_RETRY_SECS], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
+        rows
+    };
+    let (client, covers) = (state.http.clone(), state.covers_dir.clone());
+    let mut results = futures_util::stream::iter(jobs)
+        .map(|(game_id, title, appid)| {
+            let (client, covers) = (client.clone(), covers.clone());
+            async move {
+                let g = sgdb::find_game(&client, key, appid.as_deref(), &title).await.ok().flatten();
+                let icons = match g {
+                    Some(g) => sgdb::icons(&client, key, g.id).await.unwrap_or_default(),
+                    None => Vec::new(),
+                };
+                if let Some(icon) = sgdb::pick_icon(&icons) {
+                    let name = format!("icon-sgdb-{}-{game_id}.png", icon.id);
+                    if download_image(&client, &icon.url, &covers.join(&name)).await {
+                        return (game_id, Some(name));
+                    }
+                }
+                (game_id, None)
+            }
+        })
+        .buffer_unordered(ICON_CONCURRENCY);
+    let mut found = 0;
+    while let Some((game_id, file)) = results.next().await {
+        state.conn().execute(
+            "UPDATE game SET icon_file = COALESCE(?2, icon_file), icon_checked_at = ?3 WHERE id = ?1",
+            params![game_id, file, now()],
+        )?;
+        if file.is_some() {
+            found += 1;
+            if found % 20 == 0 {
+                let _ = app.emit("library-updated", ());
+            }
+        }
+    }
+    if found > 0 {
+        let _ = app.emit("library-updated", ());
+    }
+    Ok(())
+}
+
+/// Downloads one image (any size, unlike covers: icons can be tiny). Returns whether it was saved.
+async fn download_image(client: &reqwest::Client, url: &str, dest: &Path) -> bool {
+    let Ok(resp) = client.get(url).send().await else { return false };
+    let is_image =
+        resp.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|t| t.starts_with("image/"));
+    if !resp.status().is_success() || !is_image {
+        return false;
+    }
+    match resp.bytes().await {
+        Ok(bytes) if bytes.len() > 64 => std::fs::write(dest, &bytes).is_ok(),
+        _ => false,
+    }
 }
 
 /// What to look up art for: a Steam game by app id, or any other game by title.

@@ -172,7 +172,8 @@ select {
   overflow: hidden;
   background: var(--bg-hover);
 }
-.nav-game-icon .game-icon {
+/* A game's small square icon (GameIcon) fills its box. */
+.game-icon {
   display: block;
   width: 100%;
   height: 100%;
@@ -2439,6 +2440,7 @@ select {
   mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
 }
 .online-friend {
+  position: relative;
   display: flex;
   flex: none;
   align-items: center;
@@ -2457,6 +2459,28 @@ select {
 }
 .online-friend:hover {
   background: var(--bg-hover);
+}
+/* Covers the card: clicking anywhere opens the profile, except on a game link. */
+.online-hit {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.online-friend .friend-avatar,
+.online-text {
+  pointer-events: none;
+}
+.link.online-game {
+  position: relative;
+  z-index: 1;
+  max-width: 100%;
+  font-size: 11px;
+  color: var(--ok);
+  text-align: left;
+  pointer-events: auto;
 }
 .online-friend .avatar {
   width: 28px;
@@ -2902,7 +2926,7 @@ button.ranked-row:hover {
 }
 .week-game {
   display: grid;
-  grid-template-columns: 3px 26px minmax(0, 1fr) auto;
+  grid-template-columns: 3px 28px minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
   padding: 4px 6px;
@@ -2920,11 +2944,11 @@ button.ranked-row:hover {
   height: 28px;
   border-radius: 2px;
 }
-/* The game's cover, small, in its own 2:3 shape. */
+/* The game's small square icon. */
 .week-icon {
   position: relative;
-  width: 26px;
-  aspect-ratio: 2 / 3;
+  width: 28px;
+  height: 28px;
   border-radius: 4px;
   overflow: hidden;
   background: var(--bg-hover);
@@ -2943,7 +2967,7 @@ button.ranked-row:hover {
 }
 .week-more {
   align-self: flex-start;
-  margin: 4px 0 0 39px;
+  margin: 4px 0 0 41px;
   padding: 2px 6px;
   border-radius: 4px;
   cursor: default;
@@ -3024,10 +3048,12 @@ button.ranked-row:hover {
 }
 .new-cover {
   position: relative;
-  width: 26px;
-  aspect-ratio: 2 / 3;
-  border-radius: 3px;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 4px;
   overflow: hidden;
+  background: var(--bg-hover);
 }
 .new-cover .cover-placeholder span {
   display: none;
@@ -3414,7 +3440,7 @@ body.tray-window #root {
 .tray-cover {
   position: relative;
   width: 28px;
-  aspect-ratio: 2 / 3;
+  height: 28px;
   border-radius: 4px;
   overflow: hidden;
   flex-shrink: 0;

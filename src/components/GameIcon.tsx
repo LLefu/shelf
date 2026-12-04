@@ -7,8 +7,8 @@ import { Cover } from "./Cover";
 const cache = new Map<string, Promise<ImageBitmap>>();
 
 /**
- * A game's small square icon: Steam's own icon when there is one, else a square cut from the
- * middle of its cover.
+ * A game's small square icon: Steam's own icon, else one from SteamGridDB, else a square cut from
+ * the middle of its cover.
  */
 export function GameIcon({ game, size }: { game: Game; size: number }) {
   const [iconFailed, setIconFailed] = useState<string | null>(null);
@@ -16,7 +16,8 @@ export function GameIcon({ game, size }: { game: Game; size: number }) {
   if (iconUrl && iconFailed !== iconUrl) {
     return <img className="game-icon" src={iconUrl} alt="" width={size} height={size} draggable={false} onError={() => setIconFailed(iconUrl)} />;
   }
-  return <CoverIcon path={game.coverPath} title={game.title} size={size} />;
+  // SteamGridDB icons can be large, so they're resampled like covers (the square crop keeps them whole).
+  return <CoverIcon key={game.iconPath ?? game.coverPath ?? ""} path={game.iconPath ?? game.coverPath} title={game.title} size={size} />;
 }
 
 function CoverIcon({ path, title, size }: { path: string | null; title: string; size: number }) {

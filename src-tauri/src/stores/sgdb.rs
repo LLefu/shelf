@@ -99,6 +99,26 @@ pub async fn portrait_grids(client: &reqwest::Client, key: &str, game_id: u64) -
     Ok(grids.into_iter().filter(|g| g.url.starts_with(CDN_PREFIX)).collect())
 }
 
+/// Square icons for a game (PNG only), best rated first.
+pub async fn icons(client: &reqwest::Client, key: &str, game_id: u64) -> Result<Vec<Grid>> {
+    let icons: Vec<Grid> = get(
+        client,
+        key,
+        &format!("/icons/game/{game_id}"),
+        &[("types", "static"), ("mimes", "image/png"), ("nsfw", "false"), ("humor", "false")],
+    )
+    .await?
+    .unwrap_or_default();
+    Ok(icons.into_iter().filter(|i| i.url.starts_with(CDN_PREFIX)).collect())
+}
+
+/// The icon to use in small lists: the best rated one that's at least 64px and roughly square,
+/// else the best rated one.
+pub fn pick_icon(icons: &[Grid]) -> Option<&Grid> {
+    let squareish = |i: &&Grid| i.width.max(1) * 10 / i.height.max(1) >= 8 && i.height.max(1) * 10 / i.width.max(1) >= 8;
+    icons.iter().filter(squareish).find(|i| i.width >= 64).or_else(|| icons.first())
+}
+
 /// Finds the SteamGridDB entry for a game: by Steam app id if we have one, else an exact title match.
 pub async fn find_game(client: &reqwest::Client, key: &str, steam_appid: Option<&str>, title: &str) -> Result<Option<SgdbGame>> {
     if let Some(appid) = steam_appid {
@@ -146,6 +166,15 @@ mod tests {
     }
 
     #[test]
+    fn picks_a_square_icon_of_at_least_64px() {
+        let icon = |id, width, height| Grid { id, url: String::new(), thumb: String::new(), width, height, style: String::new(), score: 0, author: None };
+        let icons = [icon(1, 32, 32), icon(2, 256, 128), icon(3, 128, 128)];
+        assert_eq!(pick_icon(&icons).map(|i| i.id), Some(3));
+        assert_eq!(pick_icon(&icons[..1]).map(|i| i.id), Some(1));
+        assert!(pick_icon(&[]).is_none());
+    }
+
+    #[test]
     fn encodes_search_terms() {
         assert_eq!(encode_segment("STAR WARS: Zero"), "STAR%20WARS%3A%20Zero");
         assert_eq!(encode_segment("a/b?c"), "a%2Fb%3Fc");
@@ -163,6 +192,25 @@ mod tests {
             println!("{} (#{}) -> {} portrait grids, first {:?}", g.name, g.id, grids.len(), grids.first().map(|g| &g.url));
             let by_steam = find_game(&c, &key, Some("620"), "Portal 2").await.unwrap();
             println!("Steam 620 -> {:?}", by_steam.map(|g| g.name));
+        });
+    }
+}
+
+#[cfg(test)]
+mod icons_live {
+    /// `cargo test sgdb_icons_live -- --ignored --nocapture` (needs SHELF_SGDB_KEY)
+    #[test]
+    #[ignore]
+    fn sgdb_icons_live() {
+        tauri::async_runtime::block_on(async {
+            let c = reqwest::Client::new();
+            let key = crate::secrets::sgdb_key().expect("no key");
+            for title in ["Hytale", "The sims 4", "Overwatch®"] {
+                let g = super::find_game(&c, key, None, title).await.unwrap();
+                let icons = match &g { Some(g) => super::icons(&c, key, g.id).await.unwrap(), None => vec![] };
+                let pick = super::pick_icon(&icons).map(|i| (i.width, i.height));
+                println!("{title}: found {}, {} icons, pick {pick:?}", g.is_some(), icons.len());
+            }
         });
     }
 }

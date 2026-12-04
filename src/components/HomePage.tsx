@@ -4,6 +4,7 @@ import { formatLastPlayed, formatPlaytime } from "../stores";
 import { mockActivity } from "../mockActivity";
 import type { ActivityData, Game, PlayedSession } from "../types";
 import { Cover } from "./Cover";
+import { GameIcon } from "./GameIcon";
 import { Icon } from "./Icon";
 import { OnlineFriends } from "./OnlineFriends";
 import { StoreIcon } from "./StoreIcon";
@@ -65,7 +66,7 @@ export function HomePage({ games, running, onOpen, onLaunch, onLibrary }: Props)
         </label>
       )}
       <ContinuePlaying games={games} running={running} onOpen={onOpen} onLaunch={onLaunch} />
-      <OnlineFriends />
+      <OnlineFriends games={games} onOpen={onOpen} />
       <div className="home-pair">
         <ThisWeek games={games} running={running} onOpen={onOpen} load={load} />
         <NewInLibrary games={games} onOpen={onOpen} />
@@ -78,6 +79,11 @@ export function HomePage({ games, running, onOpen, onLaunch, onLibrary }: Props)
       <Activity games={games} running={running} onOpen={onOpen} load={load} />
     </div>
   );
+}
+
+/** A game's small square icon in Home's lists (a blank square for a removed game). */
+function SmallIcon({ game }: { game: Game | undefined }) {
+  return game ? <GameIcon game={game} size={28} /> : <Cover path={null} title="?" />;
 }
 
 // ---------- continue playing ----------
@@ -706,7 +712,7 @@ function SessionList({
             return (
               <button key={`${s.gameId}-${s.startedAt}`} className="session-row" onClick={() => g && onOpen(g)} disabled={!g}>
                 <span className="new-cover">
-                  <Cover path={g?.coverPath ?? null} title={g?.title ?? "?"} />
+                  <SmallIcon game={g} />
                 </span>
                 <span className="session-row-game">{g?.title ?? "Removed game"}</span>
                 <span className="session-row-when">
@@ -1049,7 +1055,7 @@ function ThisWeek({
               <button key={id} className="week-game" onClick={() => g && onOpen(g)} disabled={!g}>
                 <span className="week-key" style={{ background: colorFor(id) }} />
                 <span className="week-icon">
-                  <Cover path={g?.coverPath ?? null} title={g?.title ?? "?"} />
+                  <SmallIcon game={g} />
                 </span>
                 <span className="week-game-name">{g?.title ?? "Removed game"}</span>
                 <span className="week-game-time">{formatHours(seconds)}</span>
@@ -1103,7 +1109,7 @@ function NewInLibrary({ games, onOpen }: { games: Game[]; onOpen: (g: Game) => v
           {list.map((g) => (
             <button key={g.id} className="new-row" onClick={() => onOpen(g)}>
               <span className="new-cover">
-                <Cover path={g.coverPath} title={g.title} />
+                <SmallIcon game={g} />
               </span>
               <span className="new-title">{g.title}</span>
               <span className="new-stores">

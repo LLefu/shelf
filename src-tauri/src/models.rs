@@ -12,6 +12,8 @@ pub struct Game {
     pub has_custom_cover: bool,
     /// A small square icon (Steam games), for lists where the cover is too tall.
     pub icon_url: Option<String>,
+    /// A small square icon from SteamGridDB (absolute path), for games without a Steam icon.
+    pub icon_path: Option<String>,
     pub default_source_id: Option<i64>,
     pub added_at: i64,
     pub installed: bool,
