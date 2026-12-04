@@ -10,6 +10,8 @@ pub struct Game {
     /// Absolute path of the cover to show: the custom cover if set, else store art.
     pub cover_path: Option<String>,
     pub has_custom_cover: bool,
+    /// A small square icon (Steam games), for lists where the cover is too tall.
+    pub icon_url: Option<String>,
     pub default_source_id: Option<i64>,
     pub added_at: i64,
     pub installed: bool,

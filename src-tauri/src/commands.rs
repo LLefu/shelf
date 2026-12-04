@@ -181,6 +181,24 @@ pub fn game_sessions(state: State<'_, AppState>, game_id: i64) -> Result<crate::
     crate::details::sessions(&state.conn(), game_id, 10)
 }
 
+/// Your Steam friends who own the game or wishlisted it. None when it isn't on Steam or you're not signed in.
+#[tauri::command]
+pub async fn game_friends(app: AppHandle, game_id: i64) -> Result<Option<crate::friends::GameFriends>> {
+    crate::friends::for_game(&app, game_id).await
+}
+
+/// Your Steam friends who are online right now. None when you're not signed in to Steam.
+#[tauri::command]
+pub async fn online_friends(app: AppHandle) -> Result<Option<Vec<crate::friends::OnlineFriend>>> {
+    crate::friends::online(&app).await
+}
+
+/// Opens a Steam user's profile in the Steam app.
+#[tauri::command]
+pub fn open_steam_profile(app: AppHandle, steam_id: String) -> Result<()> {
+    launcher::open_steam_profile(&app, &steam_id)
+}
+
 /// Opens a store copy in its store's app (the game's page where possible).
 #[tauri::command]
 pub fn open_in_store(app: AppHandle, source_id: i64) -> Result<()> {

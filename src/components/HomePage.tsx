@@ -5,6 +5,7 @@ import { mockActivity } from "../mockActivity";
 import type { ActivityData, Game, PlayedSession } from "../types";
 import { Cover } from "./Cover";
 import { Icon } from "./Icon";
+import { OnlineFriends } from "./OnlineFriends";
 import { StoreIcon } from "./StoreIcon";
 
 interface Props {
@@ -22,7 +23,7 @@ interface Props {
 export type LibraryTarget = "all" | "most-played" | "never-played" | "achievements";
 
 /**
- * The home page: what you played last, this week and what's new, your library at a glance, most
+ * The home page: what you played last, Steam friends online, this week and what's new, your library at a glance, most
  * played and nearly finished games, then your activity in a chosen period (from Shelf's own
  * session tracking). Uses the full width; pairs stack on narrow windows.
  */
@@ -64,6 +65,7 @@ export function HomePage({ games, running, onOpen, onLaunch, onLibrary }: Props)
         </label>
       )}
       <ContinuePlaying games={games} running={running} onOpen={onOpen} onLaunch={onLaunch} />
+      <OnlineFriends />
       <div className="home-pair">
         <ThisWeek games={games} running={running} onOpen={onOpen} load={load} />
         <NewInLibrary games={games} onOpen={onOpen} />
@@ -80,6 +82,29 @@ export function HomePage({ games, running, onOpen, onLaunch, onLibrary }: Props)
 
 // ---------- continue playing ----------
 
+/** The narrowest a Continue playing card gets, and the space between cards (as in the CSS). */
+const RECENT_MIN_WIDTH = 136;
+const RECENT_GAP = 16;
+const RECENT_MAX = 12;
+
+/** How many cards of at least `minWidth` fit side by side in the element (kept up to date on resize). */
+function useFittingCount(minWidth: number, gap: number): [React.RefCallback<HTMLElement>, number] {
+  const [count, setCount] = useState(RECENT_MAX);
+  const observer = useRef<ResizeObserver | null>(null);
+  const ref = useCallback(
+    (el: HTMLElement | null) => {
+      observer.current?.disconnect();
+      if (!el) return;
+      const measure = () => setCount(Math.max(1, Math.min(RECENT_MAX, Math.floor((el.clientWidth + gap) / (minWidth + gap)))));
+      observer.current = new ResizeObserver(measure);
+      observer.current.observe(el);
+      measure();
+    },
+    [minWidth, gap],
+  );
+  return [ref, count];
+}
+
 function ContinuePlaying({ games, running, onOpen, onLaunch }: Omit<Props, "onLibrary">) {
   const recent = useMemo(
     () =>
@@ -89,12 +114,14 @@ function ContinuePlaying({ games, running, onOpen, onLaunch }: Omit<Props, "onLi
         .slice(0, 12),
     [games, running],
   );
+  const [row, fits] = useFittingCount(RECENT_MIN_WIDTH, RECENT_GAP);
   if (recent.length === 0) return null;
+  const shown = recent.slice(0, fits);
   return (
     <section className="home-section">
       <h2 className="home-title">Continue playing</h2>
-      <div className="recent-row">
-        {recent.map((g) => {
+      <div className="recent-row" ref={row} style={{ gridTemplateColumns: `repeat(${fits}, minmax(0, 1fr))` }}>
+        {shown.map((g) => {
           const playing = running.has(g.id);
           return (
             <div

@@ -137,6 +137,13 @@ ALTER TABLE game_details ADD COLUMN metacritic_url TEXT;
 // page opens.
 r#"
 UPDATE game_details SET art_done = 0 WHERE metacritic IS NOT NULL AND metacritic_url IS NULL;
+"#,
+// 11: the small square icon Steam has for each owned game (a hash on its CDN), for the sidebar.
+r#"
+CREATE TABLE steam_icon (
+    appid TEXT PRIMARY KEY,
+    hash  TEXT NOT NULL
+);
 "#];
 
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {

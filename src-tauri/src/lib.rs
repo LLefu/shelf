@@ -2,6 +2,7 @@ mod commands;
 mod db;
 mod details;
 mod error;
+mod friends;
 mod launcher;
 mod library;
 mod models;
@@ -161,6 +162,9 @@ pub fn run() {
             commands::open_achievements,
             commands::game_details,
             commands::game_sessions,
+            commands::game_friends,
+            commands::online_friends,
+            commands::open_steam_profile,
             commands::activity,
             commands::install_game,
             commands::get_sgdb_settings,

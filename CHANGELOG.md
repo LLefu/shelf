@@ -7,6 +7,13 @@ Write new changes under **Unreleased**; `npm run release <version>` moves them i
 
 ## [Unreleased]
 
+### Added
+- **Friends on a game's page** (Steam games, when you're signed in to Steam): which of your friends own the game, who's playing it right now, their hours and achievement progress, and whose wishlist it's on. Click a friend to open their profile in Steam.
+- **Friends online** on Home, under Continue playing: a thin strip of your Steam friends who are online and what they're playing, refreshed every minute.
+
+### Changed
+- Your **favorites live in the sidebar** now, with their cover and name, like a quick-launch list: click one to open its page, right-click for its menu. The separate Favorites page is gone. Steam games show their own icon there.
+
 ## [0.2.0] - 2026-11-28
 
 ### Added

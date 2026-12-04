@@ -350,7 +350,6 @@ export default function App() {
     const q = search.trim().toLowerCase();
     const list = games.filter((g) => {
       if (installedOnly && !g.installed) return false;
-      if (listView.kind === "favorites" && !g.favorite) return false;
       if (listView.kind === "store" && !g.sources.some((s) => s.store === listView.store && !s.variant)) return false;
       if (listView.kind === "collection" && !g.collectionIds.includes(listView.id)) return false;
       if (listView.kind === "tag" && !tagValues(g, listView.field).includes(listView.value)) return false;
@@ -375,7 +374,6 @@ export default function App() {
   const viewTitle =
     listView.kind === "home" ? "Home"
     : listView.kind === "all" ? "All games"
-    : listView.kind === "favorites" ? "Favorites"
     : listView.kind === "store" ? STORES[listView.store].name
     : listView.kind === "settings" ? "Settings"
     : listView.kind === "collection" ? (collections.find((c) => c.id === listView.id)?.name ?? "")
@@ -640,6 +638,7 @@ export default function App() {
         updater={updater}
         onOpenUpdate={() => setUpdateOpen(true)}
         onOpenGame={openGame}
+        openGameId={view.kind === "game" ? view.id : undefined}
       />
 
       {view.kind === "settings" ? (

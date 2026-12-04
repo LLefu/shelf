@@ -11,6 +11,7 @@
   --accent-hover: #9d83ff;
   --danger: #ff6370;
   --ok: #3ddc84;
+  --online: #5cb8ff;
   --radius: 8px;
   /* Width of the minimize/maximize/close buttons in the top-right corner. */
   --caption-width: 138px;
@@ -159,6 +160,35 @@ select {
   font-size: 12px;
   color: var(--text-faint);
   font-variant-numeric: tabular-nums;
+}
+.nav-game {
+  padding-block: 5px;
+}
+.nav-game-icon {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--bg-hover);
+}
+.nav-game-icon .game-icon {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.nav-game-icon .cover-placeholder span {
+  display: none;
+}
+.nav-game.not-installed .nav-game-icon {
+  filter: grayscale(0.7) brightness(0.7);
+}
+.nav-running {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ok);
 }
 .store-dot {
   width: 8px;
@@ -1855,7 +1885,12 @@ select {
   .detail-main .detail-section + .detail-section {
     margin-top: 0;
   }
-  .detail-columns .detail-description {
+  .detail-columns .detail-section h2.with-icon {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.detail-description {
     max-width: none;
   }
 }
@@ -1998,6 +2033,177 @@ select {
   font-size: 13px;
   color: var(--text-dim);
   white-space: nowrap;
+}
+
+/* ---------- friends (game page) ---------- */
+.friends-summary {
+  margin: -4px 0 10px;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+.friends-playing {
+  color: var(--ok);
+}
+.friends {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.friend {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 7px 8px;
+  margin: 0 -8px;
+  box-sizing: content-box;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  transition: background 0.12s;
+}
+.friend:hover {
+  background: var(--bg-hover);
+}
+.friend-avatar {
+  position: relative;
+  flex: none;
+}
+.avatar {
+  display: block;
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+  object-fit: cover;
+  background: var(--bg-hover);
+}
+.avatar.placeholder {
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-dim);
+}
+.friend.offline .avatar {
+  filter: grayscale(0.6) brightness(0.8);
+}
+.status-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--bg);
+  border-radius: 50%;
+  background: var(--online);
+}
+.friend.playing .status-dot {
+  background: var(--ok);
+}
+.friend.away .status-dot {
+  background: var(--text-faint);
+}
+.friend-info {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.friend-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.friend-name svg {
+  flex: none;
+  opacity: 0;
+  color: var(--text-faint);
+  transition: opacity 0.12s;
+}
+.friend:hover .friend-name svg {
+  opacity: 1;
+}
+.friend-status {
+  margin-top: 1px;
+  font-size: 12px;
+  color: var(--text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.friend.playing .friend-state {
+  color: var(--ok);
+}
+.friend.online .friend-state,
+.friend.in-game .friend-state {
+  color: var(--online);
+}
+.friend-stats {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+.friend-time {
+  font-size: 13px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.friend-ach {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+.friend-ach-bar {
+  width: 36px;
+  height: 3px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 0.1);
+  overflow: hidden;
+}
+.friend-ach-bar span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.link.friends-more {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.friends-wishlist {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.avatar-stack {
+  display: flex;
+}
+.avatar-stack .avatar {
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--bg);
+  border-radius: 50%;
+  font-size: 9px;
+}
+.avatar-stack .avatar + .avatar {
+  margin-left: -6px;
 }
 
 .sessions {
@@ -2182,6 +2388,119 @@ select {
   flex-direction: column;
   gap: 12px;
 }
+/* Steam friends online: a thin strip under Continue playing. */
+.online-friends {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  padding: 6px 6px 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-elev);
+}
+/* Belongs with Continue playing, so it sits closer to it than the next section. */
+.home > .online-friends {
+  margin-top: -18px;
+}
+.online-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  padding-right: 14px;
+  border-right: 1px solid var(--border);
+  color: var(--text-faint);
+}
+.online-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+}
+.online-count {
+  min-width: 18px;
+  padding: 1px 6px;
+  border-radius: 9px;
+  background: rgb(92 184 255 / 0.14);
+  color: var(--online);
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.online-list {
+  display: flex;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+}
+.online-friend {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 9px;
+  max-width: 220px;
+  padding: 5px 12px 5px 5px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  transition: background 0.12s;
+}
+.online-friend:last-child {
+  margin-right: 24px;
+}
+.online-friend:hover {
+  background: var(--bg-hover);
+}
+.online-friend .avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 5px;
+}
+.online-friend .status-dot {
+  width: 9px;
+  height: 9px;
+  border-color: var(--bg-elev);
+}
+.online-friend.in-game .status-dot {
+  background: var(--ok);
+}
+.online-friend.away .status-dot {
+  background: var(--text-faint);
+}
+.online-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+.online-name,
+.online-status {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.online-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+.online-status {
+  font-size: 11px;
+  color: var(--online);
+}
+.online-friend.in-game .online-status {
+  color: var(--ok);
+}
+.online-friend.away .online-status {
+  color: var(--text-faint);
+}
+
 .home-title {
   margin: 0;
   font-size: 17px;
@@ -2238,11 +2557,9 @@ select {
 /* Continue playing: a row of cards, scrolling sideways when it's longer than the window. */
 .recent-row {
   display: grid;
-  grid-auto-flow: column;
-  /* Cards grow to fill the row on wide windows (12 of them), and scroll sideways when they don't fit. */
-  grid-auto-columns: minmax(136px, calc((100% - 11 * 16px) / 12));
+  /* As many cards as fit (at least 136px each, up to 12), stretched to fill the row; the columns
+     are set by the page, which measures the row. Never scrolls sideways. */
   gap: 16px;
-  overflow-x: auto;
   padding: 6px 2px 12px;
   margin: -6px -2px 0;
 }

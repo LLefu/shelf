@@ -22,6 +22,7 @@ pub fn list_games(conn: &Connection, covers_dir: &Path) -> Result<Vec<Game>> {
                 sort_title: r.get(2)?,
                 favorite: r.get(3)?,
                 has_custom_cover: custom.is_some(),
+                icon_url: None,
                 cover_path: custom.or(art).map(|f| covers_dir.join(f).to_string_lossy().into_owned()),
                 default_source_id: r.get(5)?,
                 added_at: r.get(6)?,
@@ -91,6 +92,16 @@ pub fn list_games(conn: &Connection, covers_dir: &Path) -> Result<Vec<Game>> {
             source.last_played = source.last_played.max(Some(last));
         }
         games[i].sources.push(source);
+    }
+
+    let mut stmt = conn.prepare("SELECT appid, hash FROM steam_icon")?;
+    let icons: HashMap<String, String> = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+    for g in &mut games {
+        g.icon_url = g
+            .sources
+            .iter()
+            .filter(|s| s.store == "steam" && !s.variant)
+            .find_map(|s| icons.get(&s.store_game_id).map(|h| crate::stores::steam::icon_url(&s.store_game_id, h)));
     }
 
     let lines = |s: Option<String>| -> Vec<String> { s.map(|s| s.lines().map(str::to_string).collect()).unwrap_or_default() };
@@ -917,7 +928,7 @@ mod tests {
     fn steam_merge() {
         use crate::stores::steam::{InstalledApp, OwnedGame};
         let (mut conn, covers, _) = setup();
-        let owned = |appid, name: &str, mins| OwnedGame { appid, name: name.into(), playtime_minutes: mins, last_played: Some(5000) };
+        let owned = |appid, name: &str, mins| OwnedGame { appid, name: name.into(), playtime_minutes: mins, last_played: Some(5000), icon_hash: None };
         let inst = |appid, name: &str| InstalledApp { appid, name: name.into(), install_dir: PathBuf::from(format!(r"G:\s\{name}")) };
 
         let keep_all = |id: &str, name: &str| crate::stores::steam::kind(id.parse().unwrap_or(0), name, None);
@@ -969,7 +980,7 @@ mod tests {
     fn steam_family_library() {
         use crate::stores::steam::{InstalledApp, OwnedGame};
         let (mut conn, covers, _) = setup();
-        let g = |appid, name: &str, mins| OwnedGame { appid, name: name.into(), playtime_minutes: mins, last_played: None };
+        let g = |appid, name: &str, mins| OwnedGame { appid, name: name.into(), playtime_minutes: mins, last_played: None, icon_hash: None };
         let keep = |id: &str, name: &str| crate::stores::steam::kind(id.parse().unwrap_or(0), name, None);
         let ownership = |conn: &Connection, appid: &str| -> Option<String> {
             conn.query_row("SELECT ownership FROM game_source WHERE store_game_id = ?1", [appid], |r| r.get(0)).ok().flatten()
@@ -1002,7 +1013,7 @@ mod tests {
         use crate::stores::StoreEntry;
         let (mut conn, covers, _) = setup();
         let keep = |id: &str, name: &str| crate::stores::steam::kind(id.parse().unwrap_or(0), name, None);
-        let owned = |appid: u32, name: &str| OwnedGame { appid, name: name.into(), playtime_minutes: 60, last_played: None };
+        let owned = |appid: u32, name: &str| OwnedGame { appid, name: name.into(), playtime_minutes: 60, last_played: None, icon_hash: None };
         apply_steam(&mut conn, &[], Some(&[owned(1, "Tomb Raider"), owned(2, "Mass Effect")]), None, &keep, &covers).unwrap();
         let entry = |id: &str, title: &str| StoreEntry {
             id: id.into(),
@@ -1059,7 +1070,7 @@ mod tests {
         use crate::stores::{Install, StoreEntry};
         let (mut conn, covers, _) = setup();
         let keep = |id: &str, name: &str| crate::stores::steam::kind(id.parse().unwrap_or(0), name, None);
-        apply_steam(&mut conn, &[], Some(&[OwnedGame { appid: 1, name: "Control".into(), playtime_minutes: 60, last_played: None }]), None, &keep, &covers)
+        apply_steam(&mut conn, &[], Some(&[OwnedGame { appid: 1, name: "Control".into(), playtime_minutes: 60, last_played: None, icon_hash: None }]), None, &keep, &covers)
             .unwrap();
 
         let entry = |id: &str, title: &str, installed: bool| StoreEntry {
@@ -1101,7 +1112,7 @@ mod tests {
         use crate::stores::StoreEntry;
         let (mut conn, covers, _) = setup();
         let kind = |id: &str, name: &str| crate::stores::steam::kind(id.parse().unwrap_or(0), name, None);
-        let g = |appid, name: &str, mins| OwnedGame { appid, name: name.into(), playtime_minutes: mins, last_played: None };
+        let g = |appid, name: &str, mins| OwnedGame { appid, name: name.into(), playtime_minutes: mins, last_played: None, icon_hash: None };
         // Steam: the main game, its staging branch (installed!), and an orphan playtest.
         let installed = [InstalledApp { appid: 2, name: "Rust - Staging Branch".into(), install_dir: PathBuf::from(r"G:\s\RS") }];
         apply_steam(

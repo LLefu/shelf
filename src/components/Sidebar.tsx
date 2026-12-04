@@ -2,6 +2,7 @@ import { useState } from "react";
 import { STORES, STORE_ORDER } from "../stores";
 import type { Collection, Game, QuitState, StoreId, View } from "../types";
 import catHead from "../assets/brand/cat-head.svg";
+import { GameIcon } from "./GameIcon";
 import { Icon } from "./Icon";
 import { NowPlaying } from "./NowPlaying";
 import { StoreIcon } from "./StoreIcon";
@@ -26,6 +27,8 @@ interface Props {
   onOpenUpdate: () => void;
   /** Opens a game's page (from the Now playing card). */
   onOpenGame: (game: Game) => void;
+  /** The game whose page is open, if any. */
+  openGameId?: number;
 }
 
 export function Sidebar(props: Props) {
@@ -38,7 +41,11 @@ export function Sidebar(props: Props) {
   for (const g of visible) {
     for (const s of new Set(g.sources.filter((s) => !s.variant).map((s) => s.store))) storeCounts.set(s, (storeCounts.get(s) ?? 0) + 1);
   }
+  const favorites = games.filter((g) => g.favorite).sort((a, b) => a.sortTitle.localeCompare(b.sortTitle));
+  // A favorite's page is highlighted on the favorite itself, not on the list it was opened from.
+  const favoriteOpen = favorites.some((g) => g.id === props.openGameId);
   const is = (v: View) =>
+    !favoriteOpen &&
     view.kind === v.kind &&
     (v.kind !== "store" || (view.kind === "store" && view.store === v.store)) &&
     (v.kind !== "collection" || (view.kind === "collection" && view.id === v.id));
@@ -70,7 +77,26 @@ export function Sidebar(props: Props) {
         <div className="nav-section">Library</div>
         <Item v={{ kind: "home" }} label="Home" icon="home" />
         <Item v={{ kind: "all" }} label="All games" count={visible.length} icon="grid" />
-        <Item v={{ kind: "favorites" }} label="Favorites" count={visible.filter((g) => g.favorite).length} icon="star" />
+
+        {favorites.length > 0 && <div className="nav-section">Favorites</div>}
+        {favorites.map((g) => (
+          <button
+            key={g.id}
+            className={`nav-item nav-game${props.openGameId === g.id ? " active" : ""}${g.installed ? "" : " not-installed"}`}
+            title={g.title}
+            onClick={() => props.onOpenGame(g)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              onGameMenu(g, e.clientX, e.clientY);
+            }}
+          >
+            <span className="nav-game-icon">
+              <GameIcon game={g} size={22} />
+            </span>
+            <span className="nav-label">{g.title}</span>
+            {running.has(g.id) && <span className="nav-running" title="Running" />}
+          </button>
+        ))}
 
         {storeCounts.size > 0 && <div className="nav-section">Stores</div>}
         {STORE_ORDER.filter((s) => storeCounts.has(s)).map((s) => (

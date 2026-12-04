@@ -98,7 +98,12 @@ async fn sync_steam(app: &AppHandle) -> Result<(usize, usize, Option<Error>)> {
     let mut api_error = token_error;
     if let (Some(t), Some(id)) = (&token, &steam_id) {
         match steam::owned_games(&state.http, t, id).await {
-            Ok(games) => owned = Some(games),
+            Ok(games) => {
+                if let Err(e) = save_steam_icons(&state, &games) {
+                    eprintln!("sync: couldn't save Steam icons: {e}");
+                }
+                owned = Some(games)
+            }
             Err(e) => api_error = Some(e),
         }
     }
@@ -284,10 +289,26 @@ async fn family_games(
             .filter(|a| !mine.contains(&a.appid))
             .map(|a| {
                 let (minutes, last) = played.get(&a.appid).copied().unwrap_or((0, None));
-                steam::OwnedGame { appid: a.appid, name: a.name, playtime_minutes: minutes, last_played: last }
+                steam::OwnedGame { appid: a.appid, name: a.name, playtime_minutes: minutes, last_played: last, icon_hash: None }
             })
             .collect(),
     ))
+}
+
+/// Remembers each owned game's icon hash, for the small icons in the sidebar.
+fn save_steam_icons(state: &AppState, games: &[steam::OwnedGame]) -> Result<()> {
+    let mut conn = state.conn();
+    let tx = conn.transaction()?;
+    {
+        let mut stmt = tx.prepare("INSERT OR REPLACE INTO steam_icon (appid, hash) VALUES (?1, ?2)")?;
+        for g in games {
+            if let Some(hash) = &g.icon_hash {
+                stmt.execute(rusqlite::params![g.appid.to_string(), hash])?;
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(())
 }
 
 /// Store app types for `appids`, from the `steam_app` cache or the store API for unknown ones.

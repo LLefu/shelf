@@ -750,3 +750,164 @@ mod renew_live {
         assert_eq!(session_token("sessionid=x"), None);
     }
 }
+
+
+// ---------- friends ----------
+
+#[derive(Debug, Clone)]
+pub struct FriendOwner {
+    pub steam_id: String,
+    pub playtime_minutes: i64,
+    pub recent_minutes: i64,
+}
+
+#[derive(Debug, Default)]
+pub struct FriendLists {
+    pub owners: Vec<FriendOwner>,
+    /// Steam IDs of friends who wishlisted the game.
+    pub wishlisted: Vec<String>,
+}
+
+/// Your friends who own `appid` (with their playtime) and who wishlisted it: what the "Friends who
+/// own this" box on the Steam store page loads, with the store session from the sign-in.
+pub async fn friends_with_app(appid: &str) -> Result<FriendLists> {
+    let cookies = Cookies::load(secrets::STEAM_WEB_SESSION)?.ok_or(EXPIRED)?;
+    let (client, _jar) = cookies.client()?;
+    let resp = client
+        .get(format!("{STORE}api/appuserdetails/"))
+        .query(&[("appids", appid)])
+        .header(reqwest::header::REFERER, format!("{STORE}app/{appid}/"))
+        .send()
+        .await
+        .map_err(|e| Error(format!("Couldn't reach Steam: {e}")))?;
+    if !resp.status().is_success() {
+        return Err(format!("Steam store returned HTTP {}", resp.status().as_u16()).into());
+    }
+    let j: Value = resp.json().await.map_err(|e| Error(format!("Unexpected response from Steam: {e}")))?;
+    Ok(parse_friend_lists(&j[appid]["data"]))
+}
+
+fn parse_friend_lists(data: &Value) -> FriendLists {
+    let num = |v: &Value| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).unwrap_or(0);
+    let list = |key: &str| data[key].as_array().cloned().unwrap_or_default();
+    FriendLists {
+        owners: list("friendsown")
+            .iter()
+            .filter_map(|f| {
+                Some(FriendOwner {
+                    steam_id: json_string(f.get("steamid")?),
+                    playtime_minutes: num(&f["playtime_total"]),
+                    recent_minutes: num(&f["playtime_twoweeks"]),
+                })
+            })
+            .collect(),
+        wishlisted: list("friendswant").iter().filter_map(|f| f.get("steamid").map(json_string)).collect(),
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Profile {
+    pub name: String,
+    pub avatar_url: Option<String>,
+    /// 0 offline, 1 online, 2 busy, 3 away, 4 snooze, 5/6 looking to trade/play.
+    pub persona_state: i64,
+    /// The app they're playing right now.
+    pub game_id: Option<String>,
+    pub last_online: Option<i64>,
+}
+
+/// Names, avatars and status for Steam accounts, the way the Steam website loads them.
+pub async fn player_profiles(client: &reqwest::Client, token: &str, ids: &[String]) -> Result<std::collections::HashMap<String, Profile>> {
+    let mut out = std::collections::HashMap::new();
+    for chunk in ids.chunks(100) {
+        let mut query: Vec<(String, String)> = vec![("access_token".into(), token.into())];
+        query.extend(chunk.iter().enumerate().map(|(i, id)| (format!("steamids[{i}]"), id.clone())));
+        let r: Value = get(client, "/IPlayerService/GetPlayerLinkDetails/v1/", &query.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect::<Vec<_>>()).await?;
+        for a in r["accounts"].as_array().into_iter().flatten() {
+            let (public, private) = (&a["public_data"], &a["private_data"]);
+            let Some(id) = public.get("steamid").map(json_string) else { continue };
+            let num = |v: &Value| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok()));
+            out.insert(
+                id,
+                Profile {
+                    name: public["persona_name"].as_str().unwrap_or("Steam friend").to_string(),
+                    avatar_url: public["sha_digest_avatar"].as_str().and_then(avatar_url),
+                    persona_state: num(&private["persona_state"]).unwrap_or(0),
+                    game_id: private.get("game_id").map(json_string).filter(|g| !g.is_empty() && g != "0"),
+                    last_online: num(&private["last_seen_online"]).or_else(|| num(&private["last_logoff_time"])).filter(|&t| t > 0),
+                },
+            );
+        }
+    }
+    Ok(out)
+}
+
+/// Steam IDs of your friends (not pending requests or ignored ones).
+pub async fn friend_ids(client: &reqwest::Client, token: &str) -> Result<Vec<String>> {
+    let r: Value = get(client, "/IFriendsListService/GetFriendsList/v1/", &[("access_token", token)]).await?;
+    Ok(r["friendslist"]["friends"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|f| f["efriendrelationship"].as_i64() == Some(3))
+        .filter_map(|f| f.get("ulfriendid").map(json_string))
+        .collect())
+}
+
+/// Steam's avatar URL from the base64 SHA-1 it gives (none means the default avatar).
+fn avatar_url(sha_base64: &str) -> Option<String> {
+    let bytes = base64::engine::general_purpose::STANDARD.decode(sha_base64).ok()?;
+    let hex: String = if bytes.iter().all(|&b| b == 0) {
+        "fef49e7fa7e1997310d705b2a6158ff8dc1cdfeb".into()
+    } else {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    };
+    Some(format!("https://avatars.steamstatic.com/{hex}_medium.jpg"))
+}
+
+#[cfg(test)]
+mod friends_tests {
+    use super::*;
+
+    #[test]
+    fn parses_friend_lists() {
+        let data: Value = serde_json::from_str(
+            r#"{"is_owned":true,"friendsown":[{"steamid":"76561198000000001","playtime_twoweeks":120,"playtime_total":7300}],
+                "friendswant":[{"steamid":"76561198000000002"}]}"#,
+        )
+        .unwrap();
+        let l = parse_friend_lists(&data);
+        assert_eq!(l.owners.len(), 1);
+        assert_eq!(l.owners[0].steam_id, "76561198000000001");
+        assert_eq!((l.owners[0].playtime_minutes, l.owners[0].recent_minutes), (7300, 120));
+        assert_eq!(l.wishlisted, vec!["76561198000000002"]);
+        assert!(parse_friend_lists(&Value::Null).owners.is_empty());
+    }
+
+    #[test]
+    fn builds_avatar_urls() {
+        assert_eq!(
+            avatar_url("AAAAAAAAAAAAAAAAAAAAAAAAAAA=").as_deref(),
+            Some("https://avatars.steamstatic.com/fef49e7fa7e1997310d705b2a6158ff8dc1cdfeb_medium.jpg")
+        );
+        assert_eq!(avatar_url("/wAB").map(|u| u.len()), Some("https://avatars.steamstatic.com/ff0001_medium.jpg".len()));
+    }
+
+    /// `cargo test friends_live -- --ignored --nocapture` (needs a signed-in Shelf). Prints counts only.
+    #[test]
+    #[ignore]
+    fn friends_live() {
+        tauri::async_runtime::block_on(async {
+            let c = reqwest::Client::new();
+            let token = access_token(&c).await.unwrap().expect("not signed in");
+            let lists = friends_with_app("553850").await.unwrap();
+            let ids: Vec<String> = lists.owners.iter().map(|o| o.steam_id.clone()).collect();
+            let profiles = player_profiles(&c, &token, &ids).await.unwrap();
+            println!("{} own, {} wishlisted, {} profiles, {} with avatars", lists.owners.len(), lists.wishlisted.len(), profiles.len(), profiles.values().filter(|p| p.avatar_url.is_some()).count());
+            if let Some(url) = profiles.values().find_map(|p| p.avatar_url.clone()) {
+                println!("avatar: HTTP {}", c.get(url).send().await.unwrap().status().as_u16());
+            }
+        });
+    }
+}
+

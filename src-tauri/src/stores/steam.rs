@@ -24,6 +24,13 @@ pub struct OwnedGame {
     pub name: String,
     pub playtime_minutes: i64,
     pub last_played: Option<i64>,
+    /// Hash of the game's 32x32 icon on Steam's CDN (see `icon_url`).
+    pub icon_hash: Option<String>,
+}
+
+/// The URL of a game's small square icon, from the hash `GetOwnedGames` gives.
+pub fn icon_url(appid: &str, hash: &str) -> String {
+    format!("https://shared.steamstatic.com/community_assets/images/apps/{appid}/{hash}.jpg")
 }
 
 pub fn launch_uri(appid: &str) -> String {
@@ -149,6 +156,8 @@ struct ApiGame {
     playtime_forever: i64,
     #[serde(default)]
     rtime_last_played: i64,
+    #[serde(default)]
+    img_icon_url: String,
 }
 
 async fn get_json<T: serde::de::DeserializeOwned>(client: &reqwest::Client, url: &str, query: &[(&str, &str)]) -> Result<T> {
@@ -191,6 +200,7 @@ pub async fn owned_games(client: &reqwest::Client, token: &str, steam_id: &str) 
             appid: g.appid,
             playtime_minutes: g.playtime_forever,
             last_played: (g.rtime_last_played > 0).then_some(g.rtime_last_played),
+            icon_hash: (!g.img_icon_url.is_empty()).then_some(g.img_icon_url),
         })
         .collect())
 }
@@ -432,6 +442,20 @@ pub struct AppDetails {
     pub genres: Vec<String>,
     pub metacritic: Option<i64>,
     pub metacritic_url: Option<String>,
+}
+
+/// An app's name from the Steam store (public, no sign-in). `None` when Steam doesn't list it.
+pub async fn app_name(client: &reqwest::Client, appid: &str) -> Option<String> {
+    let resp: serde_json::Value = client
+        .get("https://store.steampowered.com/api/appdetails")
+        .query(&[("appids", appid), ("filters", "basic"), ("l", "english")])
+        .send()
+        .await
+        .ok()?
+        .json()
+        .await
+        .ok()?;
+    resp[appid]["data"]["name"].as_str().map(str::to_string).filter(|n| !n.is_empty())
 }
 
 /// The store page details of an app (public, no sign-in). `None` when Steam doesn't list it.

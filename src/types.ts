@@ -25,6 +25,8 @@ export interface Game {
   favorite: boolean;
   coverPath: string | null;
   hasCustomCover: boolean;
+  /** A small square icon (Steam games), for lists where the cover is too tall. */
+  iconUrl: string | null;
   defaultSourceId: number | null;
   addedAt: number;
   installed: boolean;
@@ -69,7 +71,6 @@ export interface GamePatch {
 export type View =
   | { kind: "home" }
   | { kind: "all" }
-  | { kind: "favorites" }
   | { kind: "store"; store: StoreId }
   | { kind: "collection"; id: number }
   /** A built-in selection of the library, opened from Home's tiles. */
@@ -209,4 +210,34 @@ export interface ActivityData {
   sessions: PlayedSession[];
   /** When Shelf tracked its very first session, if ever. */
   trackingSince: number | null;
+}
+
+/** A Steam friend, on a game's page. */
+export interface SteamFriend {
+  steamId: string;
+  name: string;
+  avatarUrl: string | null;
+  /** "playing" means this game, right now; "in-game" another game. */
+  status: "playing" | "in-game" | "online" | "away" | "offline";
+  lastOnline: number | null;
+  playtimeMinutes: number;
+  /** Played in the past two weeks. */
+  recentMinutes: number;
+  achievements: Achievements | null;
+}
+
+export interface GameFriends {
+  owners: SteamFriend[];
+  wishlisted: SteamFriend[];
+}
+
+/** A Steam friend who's online, for the home page. */
+export interface OnlineFriend {
+  steamId: string;
+  name: string;
+  avatarUrl: string | null;
+  status: "in-game" | "online" | "away";
+  /** The Steam app they're playing, and its name. */
+  gameAppid: string | null;
+  gameName: string | null;
 }

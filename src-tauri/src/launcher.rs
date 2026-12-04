@@ -438,6 +438,15 @@ pub fn open_in_store(app: &AppHandle, source_id: i64) -> Result<()> {
         .map_err(|_| format!("Couldn't open {name}. Is it installed?").into())
 }
 
+/// Opens a Steam user's profile in the Steam app.
+pub fn open_steam_profile(app: &AppHandle, steam_id: &str) -> Result<()> {
+    if steam_id.is_empty() || !steam_id.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("Not a Steam ID".into());
+    }
+    let uri = format!("steam://url/SteamIDPage/{steam_id}");
+    app.opener().open_url(uri, None::<&str>).map_err(|_| "Couldn't open Steam. Is it installed?".into())
+}
+
 /// Opens your achievements for a game's Steam copy in the Steam app.
 pub fn open_achievements(app: &AppHandle, game_id: i64) -> Result<()> {
     let appid: String = app

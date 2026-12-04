@@ -48,7 +48,7 @@ Playnite use) and can change; each store is isolated so one breaking never affec
   merges two of its own games. Playtime adds up across stores; "Play via …" in the right-click menu.
 - **Steam Families:** borrowed games show a family badge (only when you don't own the game yourself).
 - **Achievements ring** on the poster (Steam, batched via `GetAchievementsProgress`).
-- Dark poster grid, sidebar (All, Favorites, per store, collections), search, All/Installed toggle,
+- Dark poster grid, sidebar (All, per store, favorite games, collections), search, All/Installed toggle,
   sort by recently played / most played, poster size slider, click a card to play/install.
 - Favorites and collections via right-click. Store games can't be removed (they'd return on sync).
 - **Sync** on startup (and "Sync now"): Steam, then Epic and GOG; per-store errors are reported.

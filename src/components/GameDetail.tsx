@@ -4,6 +4,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { STORES, canInstall, formatLastPlayed, formatPlaytime, installSources, installStore } from "../stores";
 import type { Game, GameDetails, GameSessions, QuitState, TagField } from "../types";
+import { FriendsSection } from "./FriendsSection";
 import { Icon } from "./Icon";
 import { StoreIcon } from "./StoreIcon";
 
@@ -27,7 +28,7 @@ interface Props {
   onTag: (field: TagField, value: string) => void;
 }
 
-/** A game's own page: banner, stats, the stores you own it on, store info and your sessions. */
+/** A game's own page: banner, stats, the stores you own it on, Steam friends who have it, store info and your sessions. */
 export function GameDetail(props: Props) {
   const { game, running, backLabel, onBack, onMenu, onToggleFavorite } = props;
   const [details, setDetails] = useState<GameDetails | null>(null);
@@ -145,6 +146,7 @@ export function GameDetail(props: Props) {
           </div>
           <aside className="detail-side">
             <Copies {...props} />
+            <FriendsSection game={game} onError={props.onError} />
           </aside>
         </div>
       </div>
