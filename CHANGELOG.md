@@ -7,6 +7,8 @@ Write new changes under **Unreleased**; `npm run release <version>` moves them i
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-17
+
 ### Added
 - **DLC on a game's page** (Steam games): every DLC with a small image, the ones you own first with a check (when you're signed in to Steam). DLC you own that's no longer sold shows up too, like a past season's bundle. Long lists scroll in their own box. Click one to open its store page in Steam.
 
