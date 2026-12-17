@@ -1,6 +1,7 @@
 mod commands;
 mod db;
 mod details;
+mod dlc;
 mod error;
 mod friends;
 mod launcher;
@@ -163,6 +164,8 @@ pub fn run() {
             commands::game_details,
             commands::game_sessions,
             commands::game_friends,
+            commands::game_dlc,
+            commands::open_steam_store_page,
             commands::online_friends,
             commands::open_steam_profile,
             commands::activity,

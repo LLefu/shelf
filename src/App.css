@@ -2179,6 +2179,97 @@ select {
   height: 100%;
   background: var(--accent);
 }
+/* ---------- DLC (game page) ---------- */
+.detail-section h2.with-count {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.section-count {
+  font-size: 12px;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+/* About eight rows, then the list scrolls in its own box. The negative margin lets row hover
+   backgrounds reach past the text, like the friends list. */
+.dlc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 290px;
+  margin: 0 -8px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.dlc-list::-webkit-scrollbar {
+  width: 8px;
+}
+.dlc-list::-webkit-scrollbar-thumb {
+  border-width: 2px;
+}
+.dlc {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 5px 8px;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+  transition: background 0.12s;
+}
+.dlc:hover {
+  background: var(--bg-hover);
+}
+.dlc-image {
+  flex: none;
+  display: block;
+  width: 56px;
+  height: 26px;
+  border-radius: 4px;
+  object-fit: cover;
+  background: var(--bg-hover);
+}
+.dlc.not-owned .dlc-image {
+  filter: grayscale(0.5) brightness(0.75);
+}
+.dlc.not-owned .dlc-name {
+  color: var(--text-dim);
+}
+.dlc-name {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dlc-kind {
+  color: var(--text-faint);
+}
+.dlc-open {
+  flex: none;
+  margin-right: auto;
+  color: var(--text-faint);
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.dlc:hover .dlc-open {
+  opacity: 1;
+}
+.dlc-owned {
+  flex: none;
+  color: var(--ok);
+}
+
 .link.friends-more {
   margin-top: 6px;
   font-size: 12px;

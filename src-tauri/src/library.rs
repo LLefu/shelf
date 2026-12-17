@@ -389,6 +389,14 @@ pub fn catalog_cache(conn: &Connection, store: &str) -> Result<HashMap<String, (
     Ok(rows)
 }
 
+/// Games in a store's catalog cache last looked up before `before`, to look up again (their art
+/// may have changed).
+pub fn stale_catalog(conn: &Connection, store: &str, before: i64) -> Result<std::collections::HashSet<String>> {
+    let mut stmt = conn.prepare("SELECT item_id FROM catalog_cache WHERE store = ?1 AND is_game = 1 AND checked_at < ?2")?;
+    let ids = stmt.query_map(params![store, before], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    Ok(ids)
+}
+
 pub fn save_catalog(conn: &Connection, store: &str, item_id: &str, title: Option<&str>, is_game: bool, art_url: Option<&str>) -> Result<()> {
     conn.execute(
         "INSERT OR REPLACE INTO catalog_cache (store, item_id, title, is_game, art_url, checked_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -511,6 +519,17 @@ pub fn apply_store(
                     || (e.installed.is_some() && (old_path != &path || old_exe != &exe || old_args != &args))
                     || e.playtime_minutes.is_some_and(|p| p != *old_playtime)
                     || (e.art_url.is_some() && old_art != &e.art_url);
+                // The store has new art: the cover made from the old art is fetched again.
+                if old_art.is_some() && e.art_url.is_some() && old_art != &e.art_url {
+                    let old_file: Option<String> = tx
+                        .query_row("SELECT art_file FROM game WHERE id = ?1 AND art_file LIKE 'store-%'", [old_game], |r| r.get(0))
+                        .optional()?
+                        .flatten();
+                    if let Some(f) = old_file {
+                        tx.execute("UPDATE game SET art_file = NULL, art_checked_at = NULL WHERE id = ?1", [old_game])?;
+                        removed_art.push(f);
+                    }
+                }
                 if changed {
                     tx.execute(
                         "UPDATE game_source SET installed = ?2,

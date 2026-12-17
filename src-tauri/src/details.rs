@@ -49,8 +49,23 @@ pub async fn get(app: &AppHandle, game_id: i64) -> Result<GameDetails> {
             return Ok(details);
         }
     }
-    let found = fetch(&state.http, &covers, game_id, &title, steam_id, gog_id, true).await;
+    let mut found = fetch(&state.http, &covers, game_id, &title, steam_id, gog_id, true).await;
     let conn = state.conn();
+    // Art fetched again (e.g. the store updated it) is saved under new names: drop the old files,
+    // or keep them when nothing new came.
+    let (old_hero, old_logo): (Option<String>, Option<String>) = conn
+        .query_row("SELECT hero_file, logo_file FROM game_details WHERE game_id = ?1", [game_id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?
+        .unwrap_or_default();
+    for (old, new) in [(old_hero, &mut found.hero_file), (old_logo, &mut found.logo_file)] {
+        match (old, new.is_some()) {
+            (Some(old), true) if Some(&old) != new.as_ref() => {
+                let _ = std::fs::remove_file(covers.join(old));
+            }
+            (Some(old), false) => *new = Some(old),
+            _ => {}
+        }
+    }
     save(&conn, game_id, &found, true)?;
     Ok(read(&conn, &covers, game_id)?.map(|(d, _, _)| d).unwrap_or_default())
 }
@@ -225,12 +240,19 @@ async fn fetch(
     }
     if let Some(appid) = appid.as_ref().filter(|_| with_art) {
         let root = steam::steam_root();
-        let hero_urls: Vec<String> =
-            steam::store_hero_urls(client, appid).await.into_iter().chain(steam::hero_urls(appid)).collect();
+        // The store's exact current banner first: Steam's own cache can still hold an older one.
+        let exact = steam::store_hero_urls(client, appid).await;
         let local_hero = root.as_deref().and_then(|r| steam::local_hero(r, appid));
-        f.hero_file = save_image(client, covers, local_hero, &hero_urls, &format!("hero-{game_id}.jpg")).await;
+        // Timestamped names, so art fetched again never shows a cached copy of the old file.
+        let stamp = now();
+        let hero_file = format!("hero-{game_id}-{stamp}.jpg");
+        f.hero_file = match download_first(client, &exact, &covers.join(&hero_file)).await {
+            true => Some(hero_file.clone()),
+            false => save_image(client, covers, local_hero, &steam::hero_urls(appid), &hero_file).await,
+        };
         let local_logo = root.as_deref().and_then(|r| steam::local_logo(r, appid));
-        f.logo_file = save_image(client, covers, local_logo, &steam::logo_urls(appid), &format!("logo-{game_id}.png")).await;
+        f.logo_file =
+            save_image(client, covers, local_logo, &steam::logo_urls(appid), &format!("logo-{game_id}-{stamp}.png")).await;
     }
 
     // GOG's catalog fills in what Steam didn't have.
@@ -245,7 +267,7 @@ async fn fetch(
             }
             if f.hero_file.is_none() && with_art {
                 if let Some(url) = d.background_url {
-                    let file = format!("hero-{game_id}.{}", image_ext(&url));
+                    let file = format!("hero-{game_id}-{}.{}", now(), image_ext(&url));
                     f.hero_file = save_image(client, covers, None, &[url], &file).await;
                 }
             }

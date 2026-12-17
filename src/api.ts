@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   ActivityData,
   Collection,
+  Dlc,
   Game,
   GameDetails,
   GamePatch,
@@ -64,6 +65,8 @@ export const api = {
   gameDetails: (gameId: number) => invoke<GameDetails>("game_details", { gameId }),
   gameSessions: (gameId: number) => invoke<GameSessions>("game_sessions", { gameId }),
   gameFriends: (gameId: number) => invoke<GameFriends | null>("game_friends", { gameId }),
+  gameDlc: (gameId: number) => invoke<Dlc[] | null>("game_dlc", { gameId }),
+  openSteamStorePage: (appid: number) => invoke<void>("open_steam_store_page", { appid }),
   onlineFriends: () => invoke<OnlineFriend[] | null>("online_friends"),
   openSteamProfile: (steamId: string) => invoke<void>("open_steam_profile", { steamId }),
   activity: (since: number) => invoke<ActivityData>("activity", { since }),

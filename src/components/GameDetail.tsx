@@ -4,6 +4,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { STORES, canInstall, formatLastPlayed, formatPlaytime, installSources, installStore } from "../stores";
 import type { Game, GameDetails, GameSessions, QuitState, TagField } from "../types";
+import { DlcSection } from "./DlcSection";
 import { FriendsSection } from "./FriendsSection";
 import { Icon } from "./Icon";
 import { StoreIcon } from "./StoreIcon";
@@ -146,6 +147,7 @@ export function GameDetail(props: Props) {
           </div>
           <aside className="detail-side">
             <Copies {...props} />
+            <DlcSection game={game} onError={props.onError} />
             <FriendsSection game={game} onError={props.onError} />
           </aside>
         </div>

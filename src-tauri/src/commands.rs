@@ -160,6 +160,21 @@ pub async fn game_details(app: AppHandle, game_id: i64) -> Result<crate::details
     crate::details::get(&app, game_id).await
 }
 
+/// A game's DLC on Steam and which you own. None when it isn't on Steam (or Steam didn't answer).
+#[tauri::command]
+pub async fn game_dlc(app: AppHandle, game_id: i64) -> Result<Option<Vec<crate::dlc::Dlc>>> {
+    crate::dlc::for_game(&app, game_id).await
+}
+
+/// Opens a Steam store page (e.g. a DLC's) in the Steam app.
+#[tauri::command]
+pub fn open_steam_store_page(app: AppHandle, appid: u32) -> Result<()> {
+    use tauri_plugin_opener::OpenerExt;
+    app.opener()
+        .open_url(format!("steam://store/{appid}"), None::<&str>)
+        .map_err(|_| "Couldn't open Steam. Is it installed?".into())
+}
+
 /// Sessions of every game since `since` (unix seconds), for the home page.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]

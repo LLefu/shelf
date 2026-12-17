@@ -243,3 +243,17 @@ export interface OnlineFriend {
   gameAppid: string | null;
   gameName: string | null;
 }
+
+/** One DLC of a game's Steam copy. */
+export interface Dlc {
+  appid: number;
+  /** Without the game's name in front. */
+  name: string;
+  /** E.g. "Expansion", when the store names that kind in front of the game. */
+  kind: string | null;
+  imageUrl: string | null;
+  /** Release date (unix seconds). */
+  released: number | null;
+  /** null when Shelf can't tell (not signed in to Steam). */
+  owned: boolean | null;
+}

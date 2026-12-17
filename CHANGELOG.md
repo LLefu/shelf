@@ -7,6 +7,12 @@ Write new changes under **Unreleased**; `npm run release <version>` moves them i
 
 ## [Unreleased]
 
+### Added
+- **DLC on a game's page** (Steam games): every DLC with a small image, the ones you own first with a check (when you're signed in to Steam). DLC you own that's no longer sold shows up too, like a past season's bundle. Long lists scroll in their own box. Click one to open its store page in Steam.
+
+### Changed
+- **Art stays up to date.** When a game gets new store art (a new season, a new look), Shelf now picks it up: Steam covers and banners are checked once a day, Epic and GOG covers once a week. Your own custom covers are never replaced.
+
 ## [0.3.1] - 2026-12-04
 
 ### Fixed

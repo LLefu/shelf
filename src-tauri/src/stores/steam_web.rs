@@ -787,6 +787,29 @@ pub async fn friends_with_app(appid: &str) -> Result<FriendLists> {
     Ok(parse_friend_lists(&j[appid]["data"]))
 }
 
+/// Every app the account owns, DLC included: what the Steam store loads on each page to mark
+/// things "In library", with the store session from the sign-in.
+pub async fn owned_apps() -> Result<HashSet<u32>> {
+    let cookies = Cookies::load(secrets::STEAM_WEB_SESSION)?.ok_or(EXPIRED)?;
+    let (client, _jar) = cookies.client()?;
+    let resp = client
+        .get(format!("{STORE}dynamicstore/userdata/"))
+        .header(reqwest::header::REFERER, STORE)
+        .send()
+        .await
+        .map_err(|e| Error(format!("Couldn't reach Steam: {e}")))?;
+    if !resp.status().is_success() {
+        return Err(format!("Steam store returned HTTP {}", resp.status().as_u16()).into());
+    }
+    let j: Value = resp.json().await.map_err(|e| Error(format!("Unexpected response from Steam: {e}")))?;
+    let owned: HashSet<u32> = j["rgOwnedApps"].as_array().into_iter().flatten().filter_map(Value::as_u64).map(|v| v as u32).collect();
+    // A signed-out store session answers with empty lists.
+    if owned.is_empty() {
+        return Err(EXPIRED.into());
+    }
+    Ok(owned)
+}
+
 fn parse_friend_lists(data: &Value) -> FriendLists {
     let num = |v: &Value| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).unwrap_or(0);
     let list = |key: &str| data[key].as_array().cloned().unwrap_or_default();

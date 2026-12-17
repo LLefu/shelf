@@ -269,19 +269,17 @@ pub fn local_logo(root: &Path, appid: &str) -> Option<PathBuf> {
 /// The first of `names` in Steam's art cache for an app (`librarycache/<appid>/[<hash>/]<name>`).
 fn local_art(root: &Path, appid: &str, names: &[&str]) -> Option<PathBuf> {
     let dir = root.join("appcache").join("librarycache").join(appid);
+    let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
     for &name in names {
-        let direct = dir.join(name);
-        if direct.is_file() {
-            return Some(direct);
-        }
-        // Newer Steam versions put updated art in a hash-named subfolder.
-        if let Ok(entries) = std::fs::read_dir(&dir) {
-            for e in entries.flatten() {
-                let p = e.path().join(name);
-                if p.is_file() {
-                    return Some(p);
-                }
-            }
+        // Newer Steam versions put updated art in a hash-named subfolder, next to the old one:
+        // the newest file is the current art.
+        let subfolders = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path().join(name));
+        let newest = std::iter::once(dir.join(name))
+            .chain(subfolders)
+            .filter(|p| p.is_file())
+            .max_by_key(|p| modified(p));
+        if newest.is_some() {
+            return newest;
         }
     }
     None
@@ -431,6 +429,146 @@ async fn store_asset_urls(client: &reqwest::Client, appid: &str, pick: impl Fn(&
         .flatten()
         .map(|file| format!("https://shared.akamai.steamstatic.com/store_item_assets/{}", format.replace("${FILENAME}", &file)))
         .collect()
+}
+
+/// The store's current library art for one app.
+pub struct LibraryArt {
+    /// Exact portrait URLs, best first (empty when the store has none).
+    pub portrait_urls: Vec<String>,
+    /// Changes whenever the developer uploads a new portrait: updated art lives under a new
+    /// hash-named folder, so the file names differ.
+    pub portrait_version: String,
+    /// Same for the wide library banner.
+    pub hero_version: String,
+    /// When any of the app's store art last changed (unix seconds).
+    pub last_modified: Option<i64>,
+}
+
+/// The current library art of many apps at once (100 per request). Apps the store didn't answer
+/// for are missing, so they're simply checked again next time.
+pub async fn library_art(client: &reqwest::Client, appids: &[u32]) -> HashMap<u32, LibraryArt> {
+    let mut out = HashMap::new();
+    for chunk in appids.chunks(100) {
+        let items = store_items(client, chunk, serde_json::json!({ "include_assets": true })).await;
+        for item in items {
+            let (Some(appid), Some(a)) = (item["appid"].as_u64(), item.get("assets")) else { continue };
+            let file = |k: &str| a[k].as_str().unwrap_or("").to_string();
+            let format = a["asset_url_format"].as_str().unwrap_or("");
+            let portrait_urls = ["library_capsule_2x", "library_capsule"]
+                .iter()
+                .map(|k| file(k))
+                .filter(|f| !f.is_empty() && !format.is_empty())
+                .map(|f| asset_url(format, &f))
+                .collect();
+            out.insert(
+                appid as u32,
+                LibraryArt {
+                    portrait_urls,
+                    portrait_version: file("library_capsule"),
+                    hero_version: file("library_hero"),
+                    last_modified: a["last_modified"].as_i64(),
+                },
+            );
+        }
+    }
+    out
+}
+
+/// Full URL of a store asset from the store API's `asset_url_format` and file name.
+fn asset_url(format: &str, file: &str) -> String {
+    format!("https://shared.steamstatic.com/store_item_assets/{}", format.replace("${FILENAME}", file))
+}
+
+/// Store items (`IStoreBrowseService/GetItems`) for up to 100 apps, with what `data_request`
+/// asks for. Unknown apps are left out.
+async fn store_items(client: &reqwest::Client, appids: &[u32], data_request: serde_json::Value) -> Vec<serde_json::Value> {
+    let input = serde_json::json!({
+        "ids": appids.iter().map(|id| serde_json::json!({ "appid": id })).collect::<Vec<_>>(),
+        "context": { "language": "english", "country_code": "US" },
+        "data_request": data_request,
+    });
+    let resp: Option<serde_json::Value> = async {
+        client
+            .get(format!("{API}/IStoreBrowseService/GetItems/v1/"))
+            .query(&[("input_json", input.to_string())])
+            .send()
+            .await
+            .ok()?
+            .json()
+            .await
+            .ok()
+    }
+    .await;
+    resp.and_then(|r| r["response"]["store_items"].as_array().cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|i| i["success"].as_i64() == Some(1))
+        .collect()
+}
+
+/// One DLC of a game, as the store lists it.
+#[derive(Clone)]
+pub struct DlcItem {
+    pub appid: u32,
+    pub name: String,
+    /// The store header image (460×215), as the Steam app shows DLC.
+    pub image_url: Option<String>,
+    /// Release date (unix seconds), if known.
+    pub released: Option<i64>,
+    /// Listed on the store (unlisted DLC is only shown when you own it).
+    pub visible: bool,
+}
+
+/// A game's name and its DLC on the Steam store (public, no sign-in). `None` when Steam couldn't
+/// be asked; an empty list when the game has no DLC.
+pub async fn dlc(client: &reqwest::Client, appid: &str) -> Option<(String, Vec<DlcItem>)> {
+    let resp: serde_json::Value = client
+        .get("https://store.steampowered.com/api/appdetails")
+        .query(&[("appids", appid), ("filters", "basic"), ("l", "english")])
+        .send()
+        .await
+        .ok()?
+        .json()
+        .await
+        .ok()?;
+    let data = resp.get(appid).filter(|e| e["success"].as_bool() == Some(true))?.get("data")?;
+    let name = data["name"].as_str().unwrap_or("").to_string();
+    let ids: Vec<u32> = data["dlc"].as_array().map(|a| a.iter().filter_map(|v| v.as_u64()).map(|v| v as u32).collect()).unwrap_or_default();
+    let mut items = Vec::new();
+    for chunk in ids.chunks(100) {
+        let found = store_items(client, chunk, serde_json::json!({ "include_assets": true, "include_release": true })).await;
+        items.extend(found.iter().filter_map(dlc_item));
+    }
+    Some((name, items))
+}
+
+fn dlc_item(i: &serde_json::Value) -> Option<DlcItem> {
+    let a = &i["assets"];
+    let format = a["asset_url_format"].as_str();
+    let header = a["header"].as_str();
+    Some(DlcItem {
+        appid: i["appid"].as_u64()? as u32,
+        name: i["name"].as_str()?.trim().to_string(),
+        image_url: format.zip(header).map(|(f, s)| asset_url(f, s)),
+        released: i["release"]["steam_release_date"].as_i64().or_else(|| i["release"]["original_release_date"].as_i64()),
+        visible: i["visible"].as_bool().unwrap_or(true),
+    })
+}
+
+/// For each of `appids` that is DLC: the game it belongs to, and the DLC itself. The store still
+/// answers for DLC that's no longer sold, so this finds owned DLC that the game's list leaves out.
+pub async fn dlc_parents(client: &reqwest::Client, appids: &[u32]) -> HashMap<u32, (u32, DlcItem)> {
+    let mut out = HashMap::new();
+    for chunk in appids.chunks(100) {
+        let found = store_items(client, chunk, serde_json::json!({ "include_assets": true, "include_release": true })).await;
+        for i in &found {
+            let Some(parent) = i["related_items"]["parent_appid"].as_u64() else { continue };
+            if let Some(d) = dlc_item(i) {
+                out.insert(d.appid, (parent as u32, d));
+            }
+        }
+    }
+    out
 }
 
 /// What the Steam store page says about a game.

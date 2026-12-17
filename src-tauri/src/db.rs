@@ -150,6 +150,18 @@ CREATE TABLE steam_icon (
 r#"
 ALTER TABLE game ADD COLUMN icon_file TEXT;
 ALTER TABLE game ADD COLUMN icon_checked_at INTEGER;
+"#,
+// 13: which version of Steam's art the cover (game) and the banner (game_details) are, so updated
+// store art replaces them. NULL = not known yet (recorded at the next check, without downloading).
+r#"
+ALTER TABLE game ADD COLUMN art_version TEXT;
+ALTER TABLE game_details ADD COLUMN art_version TEXT;
+"#,
+// 14: versions recorded before stale art was detected on the first check: check them again.
+r#"
+UPDATE game SET art_version = NULL;
+UPDATE game_details SET art_version = NULL;
+DELETE FROM setting WHERE key IN ('steam_art_checked_at', 'steam_art_refreshed_at');
 "#];
 
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {

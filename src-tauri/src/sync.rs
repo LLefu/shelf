@@ -146,6 +146,9 @@ async fn sync_steam(app: &AppHandle) -> Result<(usize, usize, Option<Error>)> {
 }
 
 const CATALOG_CONCURRENCY: usize = 6;
+/// Store catalog info (title, art) of owned games is looked up again after this long, so updated
+/// store art replaces the old cover.
+const CATALOG_REFRESH_SECS: i64 = 7 * 24 * 3600;
 
 /// GOG: owned games (when signed in) + installed games. If the owned list can't be fetched,
 /// nothing is changed, so a network hiccup never removes games.
@@ -160,7 +163,9 @@ async fn sync_gog(state: &AppState) -> Result<(usize, usize)> {
 
     // Look up titles/art/type for products we haven't seen before.
     let cache = library::catalog_cache(&state.conn(), "gog")?;
-    let unknown: Vec<u64> = owned_ids.iter().copied().filter(|id| !cache.contains_key(&id.to_string())).collect();
+    let stale = library::stale_catalog(&state.conn(), "gog", now() - CATALOG_REFRESH_SECS)?;
+    let unknown: Vec<u64> =
+        owned_ids.iter().copied().filter(|id| !cache.contains_key(&id.to_string()) || stale.contains(&id.to_string())).collect();
     let client = state.http.clone();
     let mut lookups = futures_util::stream::iter(unknown)
         .map(|id| {
@@ -198,8 +203,9 @@ async fn sync_epic(state: &AppState) -> Result<(usize, usize)> {
         return library::apply_store(&mut state.conn(), "epic", &[], &state.covers_dir);
     };
     let cache = library::catalog_cache(&state.conn(), "epic")?;
+    let stale = library::stale_catalog(&state.conn(), "epic", now() - CATALOG_REFRESH_SECS)?;
     let unknown: Vec<epic::LibraryRecord> =
-        lib.records.iter().filter(|r| !cache.contains_key(&r.catalog_item_id)).cloned().collect();
+        lib.records.iter().filter(|r| !cache.contains_key(&r.catalog_item_id) || stale.contains(&r.catalog_item_id)).cloned().collect();
     let mut lookups = futures_util::stream::iter(unknown)
         .map(|r| {
             let (client, lib) = (state.http.clone(), &lib);
@@ -407,6 +413,9 @@ pub fn spawn_art_fetch(app: AppHandle) {
     }
     tauri::async_runtime::spawn(async move {
         loop {
+            if let Err(e) = refresh_steam_art(&app).await {
+                eprintln!("art refresh failed: {e}");
+            }
             if let Err(e) = fetch_missing_art(&app).await {
                 eprintln!("art fetch failed: {e}");
             }
@@ -421,6 +430,95 @@ pub fn spawn_art_fetch(app: AppHandle) {
             }
         }
     });
+}
+
+/// How often Steam games are checked for updated art.
+const ART_REFRESH_SECS: i64 = 24 * 3600;
+
+/// Developers update their store art now and then (a new season, a new logo). Once a day, asks
+/// the store which art version each Steam game has (100 games per request) and replaces covers
+/// that changed; changed banners are looked up again the next time the game's page opens.
+/// Custom covers are never touched: they're a separate file that wins over store art.
+async fn refresh_steam_art(app: &AppHandle) -> Result<()> {
+    let state = app.state::<AppState>();
+    let last: i64 = library::get_setting(&state.conn(), "art_refreshed_at")?.and_then(|v| v.parse().ok()).unwrap_or(0);
+    if now() - last < ART_REFRESH_SECS {
+        return Ok(());
+    }
+    // (game id, appid, cover file, its art version, banner file and its art version if the banner was fetched)
+    type Row = (i64, String, Option<String>, Option<String>, Option<(String, Option<String>)>);
+    let games: Vec<Row> = {
+        let conn = state.conn();
+        let mut stmt = conn.prepare(
+            "SELECT g.id, MIN(s.store_game_id), g.art_file, g.art_version,
+                    d.hero_file, d.art_version
+             FROM game g JOIN game_source s ON s.game_id = g.id AND s.store = 'steam' AND s.variant = 0
+             LEFT JOIN game_details d ON d.game_id = g.id AND d.art_done = 1
+             GROUP BY g.id",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                let hero: Option<String> = r.get(4)?;
+                let hero_version: Option<String> = r.get(5)?;
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, hero.map(|h| (h, hero_version))))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        rows
+    };
+    let appids: Vec<u32> = games.iter().filter_map(|g| g.1.parse().ok()).collect();
+    let art = steam::library_art(&state.http, &appids).await;
+    if art.is_empty() && !appids.is_empty() {
+        return Ok(()); // Steam didn't answer: try again next time
+    }
+
+    let mut updated = 0;
+    for (game_id, appid, art_file, version, hero_version) in games {
+        let Some(a) = appid.parse().ok().and_then(|id: u32| art.get(&id)) else { continue };
+        // Banner: changed since it was fetched, so fetch it again when the page opens.
+        if let Some((hero_file, old)) = hero_version {
+            if old.as_deref() != Some(a.hero_version.as_str()) {
+                let refetch = match old {
+                    Some(_) => true,
+                    // Version not known yet: fetched before Steam last changed the art?
+                    None => older_than(&state.covers_dir.join(&hero_file), a.last_modified),
+                };
+                state.conn().execute(
+                    "UPDATE game_details SET art_version = ?2, art_done = CASE WHEN ?3 THEN 0 ELSE art_done END WHERE game_id = ?1",
+                    params![game_id, a.hero_version, refetch],
+                )?;
+            }
+        }
+        // Cover: download the new portrait (under a new name, so the window doesn't show a cached
+        // copy of the old one), then drop the old file.
+        if version.as_deref() == Some(a.portrait_version.as_str()) {
+            continue;
+        }
+        let stale = match (&version, &art_file) {
+            (Some(_), Some(_)) => true,
+            // Version not known yet (first check): replace covers downloaded before Steam last
+            // changed the game's art.
+            (None, Some(f)) => f.starts_with("steam-") && older_than(&state.covers_dir.join(f), a.last_modified),
+            _ => false,
+        };
+        let replace = stale && !a.portrait_urls.is_empty();
+        if replace {
+            let file = format!("steam-{appid}-{game_id}-{}.jpg", now());
+            if !download_first(&state.http, &a.portrait_urls, &state.covers_dir.join(&file)).await {
+                continue; // keep the old version so it's tried again
+            }
+            state.conn().execute("UPDATE game SET art_file = ?2 WHERE id = ?1", params![game_id, file])?;
+            if let Some(old) = &art_file {
+                let _ = std::fs::remove_file(state.covers_dir.join(old));
+            }
+            updated += 1;
+        }
+        state.conn().execute("UPDATE game SET art_version = ?2 WHERE id = ?1", params![game_id, a.portrait_version])?;
+    }
+    library::set_setting(&state.conn(), "art_refreshed_at", &now().to_string())?;
+    if updated > 0 {
+        let _ = app.emit("library-updated", ());
+    }
+    Ok(())
 }
 
 /// Games without a Steam icon get one from SteamGridDB, for the sidebar and Home's lists:
@@ -546,7 +644,7 @@ async fn fetch_missing_art(app: &AppHandle) -> Result<()> {
                     ArtJob::ByTitle { game_id, title, art_url } => {
                         // 0. The store's own portrait art (Epic, GOG).
                         if let Some(url) = art_url {
-                            let file = format!("store-{game_id}.{}", image_ext(&url));
+                            let file = format!("store-{game_id}-{}.{}", now(), image_ext(&url));
                             if download_first(&client, std::slice::from_ref(&url), &covers.join(&file)).await {
                                 return (game_id, Some(file));
                             }
@@ -666,4 +764,14 @@ fn classify_entries(entries: Vec<crate::stores::StoreEntry>) -> Vec<crate::store
             Kind::Game => Some(e),
         })
         .collect()
+}
+
+/// Whether a file was saved before `changed_at` (unix seconds). False when either is unknown.
+fn older_than(path: &Path, changed_at: Option<i64>) -> bool {
+    let saved = std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64);
+    matches!((saved, changed_at), (Some(s), Some(c)) if s < c)
 }
